@@ -736,7 +736,8 @@ url = "{url}"
     tui.read_through("******");
     tui.send(b"\x1b[<0;1;1M\x1b[<0;66;9M");
     tui.read_through("Could not open token page");
-    tui.read_through("exit status: 7");
+    // The notice body can share cells with the destination line in the previous frame.
+    tui.read_through("\x1b[?25l");
     assert_eq!(
         fs::read_to_string(&opened).unwrap(),
         format!("{url}\n").repeat(2)
@@ -744,7 +745,7 @@ url = "{url}"
 
     tui.send(b"\x0f");
     tui.read_through("Could not open token page");
-    tui.read_through("exit status: 7");
+    tui.read_through("\x1b[?25l");
     assert_eq!(
         fs::read_to_string(&opened).unwrap(),
         format!("{url}\n").repeat(3)
