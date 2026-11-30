@@ -14,11 +14,13 @@ use crate::secret_field::{Format, Source};
 pub(crate) struct Config {
     pub directory: OwnedFd,
     pub path: PathBuf,
+    pub fnox_config_dir: Option<PathBuf>,
     pub entries: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
 struct ConfigFile {
+    fnox_config_dir: Option<PathBuf>,
     #[serde(default)]
     entries: Vec<Entry>,
 }
@@ -131,7 +133,7 @@ impl Entry {
 }
 
 impl Config {
-    pub fn load(config_path: Option<&Path>) -> Result<Self, String> {
+    pub fn load(config_path: Option<&Path>, fnox_override: Option<&Path>) -> Result<Self, String> {
         let config_path = match config_path {
             Some(path) => path.to_owned(),
             None => config_home()?.join("secsetter/config.toml"),
@@ -169,8 +171,25 @@ impl Config {
         let mut text = String::new();
         file.read_to_string(&mut text)
             .map_err(|error| read_error(&error))?;
-        let ConfigFile { mut entries } = toml::from_str(&text)
+        let ConfigFile {
+            fnox_config_dir,
+            mut entries,
+        } = toml::from_str(&text)
             .map_err(|error| config_error(&config_path, &text, error.span()))?;
+        if fnox_config_dir
+            .as_deref()
+            .is_some_and(|dir| !valid_fnox_dir(dir))
+        {
+            return Err(format!(
+                "invalid config {config_path:?}: fnox_config_dir must be a non-empty UTF-8 path without NUL"
+            ));
+        }
+        if fnox_override.is_some_and(|dir| !valid_fnox_dir(dir)) {
+            return Err("--fnox-config-dir must be a non-empty UTF-8 path without NUL".into());
+        }
+        let fnox_config_dir = fnox_override
+            .map(Path::to_owned)
+            .or_else(|| fnox_config_dir.map(|dir| path.join(dir)));
 
         let mut ids = HashSet::new();
         for entry in &mut entries {
@@ -296,9 +315,15 @@ impl Config {
         Ok(Self {
             directory,
             path: path.to_owned(),
+            fnox_config_dir,
             entries,
         })
     }
+}
+
+fn valid_fnox_dir(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|text| !text.is_empty() && !text.contains('\0'))
 }
 
 fn validate_command(command: &[String]) -> Result<(), &'static str> {

@@ -61,9 +61,9 @@ pub(crate) struct App {
 }
 
 impl App {
-    pub fn load(path: Option<&Path>) -> Result<Self, String> {
+    pub fn load(path: Option<&Path>, fnox_override: Option<&Path>) -> Result<Self, String> {
         Ok(Self {
-            config: Config::load(path)?,
+            config: Config::load(path, fnox_override)?,
         })
     }
 
@@ -169,7 +169,7 @@ impl App {
                     FileWrite::Create
                 };
                 write_from_source(entry, destination, operation, "restore", || {
-                    fnox::fetch(source)
+                    fnox::fetch(&self.config, source)
                 })?;
                 Ok("Restored")
             }
@@ -206,7 +206,7 @@ impl App {
                 };
                 let bytes = match (action, source) {
                     (Action::Set(_), Some(source)) => {
-                        fnox::secret(&source.fnox).map_err(action_error)?
+                        fnox::secret(&self.config, &source.fnox).map_err(action_error)?
                     }
                     (Action::Set(Some(input)), None) => read_secret(input).map_err(action_error)?,
                     (Action::Set(None), None) => {

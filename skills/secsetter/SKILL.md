@@ -20,6 +20,17 @@ Validation reads only the config and checks entries for all platforms. It does n
 - Omit `platforms` for an entry that applies everywhere. Use `platforms = ["linux"]` or `platforms = ["macos"]` for a platform-specific entry. Use distinct IDs for separate entries.
 - For a file entry that needs elevation, set `privileged = true` and specify `owner` and `group`. Use user and group names that exist on the target platform. Login actions run as the current user.
 
+## Fnox store
+
+The selected store applies to both `fnox-file` restores and XML fields with a fnox source. SecSetter uses the first match in this order:
+
+1. `--fnox-config-dir <path>` before the command. A relative path starts at the calling directory.
+2. `fnox_config_dir = "private-store"` at the top level, before the first `[[entries]]`. A relative path starts beside the active SecSetter config.
+3. `fnox/config.toml` beside the active SecSetter config. `-c` changes which config is active.
+4. Normal fnox lookup, including an inherited `FNOX_CONFIG_DIR` and project config discovery.
+
+Scoped reads use `config.toml` in the selected directory and bypass project config discovery. A missing or unreadable scoped config stops the action. Validation and status do not resolve secrets.
+
 ## Sections
 
 Set `section = "VPN"` on each entry that belongs in the **VPN** section of the terminal UI. A section can contain any mix of entry kinds. Names are case-sensitive and cannot be blank or contain control characters. The `group` field sets the Unix group for a privileged file entry.

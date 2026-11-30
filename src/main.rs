@@ -28,25 +28,45 @@ fn main() -> ExitCode {
 
 fn run() -> Result<ExitCode, String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (config_path, args) = match args.as_slice() {
-        [flag, path, args @ ..] if flag == "-c" => (Some(Path::new(path)), args),
-        [flag] if flag == "-c" => return Err("-c requires a config file path".into()),
-        args => (None, args),
-    };
+    let mut args = args.as_slice();
+    let mut config_path = None;
+    let mut fnox_override = None;
+    while let [flag, rest @ ..] = args {
+        let (slot, missing) = if flag == "-c" {
+            (&mut config_path, "-c requires a config file path")
+        } else if flag == "--fnox-config-dir" {
+            (
+                &mut fnox_override,
+                "--fnox-config-dir requires a directory path",
+            )
+        } else {
+            break;
+        };
+        let (path, rest) = rest.split_first().ok_or(missing)?;
+        if slot.replace(Path::new(path)).is_some() {
+            return Err(format!("{flag:?} can only be specified once"));
+        }
+        args = rest;
+    }
+    let load = || App::load(config_path, fnox_override);
     match args {
-        [command, args @ ..] if config_path.is_none() && command == privileged::HELPER => {
+        [command, args @ ..]
+            if config_path.is_none()
+                && fnox_override.is_none()
+                && command == privileged::HELPER =>
+        {
             privileged::run_helper(args)?
         }
         [flag] if flag == "--help" => help::print(),
         [command, flag] if flag == "--help" => help::print_command(command)?,
         [command] if command == "skill" => print!("{}", help::SKILL),
-        [] => tui::run(&App::load(config_path)?).map_err(|error| format!("terminal: {error}"))?,
+        [] => tui::run(&load()?).map_err(|error| format!("terminal: {error}"))?,
         [command] if command == "validate" => {
-            config::Config::load(config_path)?;
+            load()?;
             println!("Config is valid.");
         }
         [command] if command == "list" => {
-            let app = App::load(config_path)?;
+            let app = load()?;
             let interrupt = app
                 .entries()
                 .any(|entry| entry.command_readiness().is_some())
@@ -76,7 +96,7 @@ fn run() -> Result<ExitCode, String> {
         }
         [command, id] if command == "set" => {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
-            let app = App::load(config_path)?;
+            let app = load()?;
             let stdin = io::stdin();
             let result = if app.entry(id)?.has_field_source() || stdin.is_terminal() {
                 app.perform(id, Action::Set(None))?
@@ -87,11 +107,11 @@ fn run() -> Result<ExitCode, String> {
         }
         [command, id] if command == "clear" => {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
-            println!("{}", App::load(config_path)?.perform(id, Action::Clear)?);
+            println!("{}", load()?.perform(id, Action::Clear)?);
         }
         [command, id] if command == "login" => {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
-            let app = App::load(config_path)?;
+            let app = load()?;
             let commands = app.login_commands(id)?;
             let result = {
                 let interrupt = login::InterruptGuard::new()
@@ -104,35 +124,30 @@ fn run() -> Result<ExitCode, String> {
             }
         }
         [command, id] if command == "install" || command == "restore" => {
-            copy_file(config_path, command, id, false)?;
+            copy_file(&load()?, command, id, false)?;
         }
         [command, id, flag]
             if (command == "install" || command == "restore") && flag == "--replace" =>
         {
-            copy_file(config_path, command, id, true)?;
+            copy_file(&load()?, command, id, true)?;
         }
         _ => {
             return Err(format!(
                 "{}\nRun 'secsetter --help' to see the commands.",
-                help::USAGE
+                help::usage("[command]")
             ));
         }
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn copy_file(
-    config_path: Option<&Path>,
-    command: &OsStr,
-    id: &OsStr,
-    replace: bool,
-) -> Result<(), String> {
+fn copy_file(app: &App, command: &OsStr, id: &OsStr, replace: bool) -> Result<(), String> {
     let id = id.to_str().ok_or("entry ID must be UTF-8")?;
     let action = if command == "install" {
         Action::Install { replace }
     } else {
         Action::Restore { replace }
     };
-    println!("{}", App::load(config_path)?.perform(id, action)?);
+    println!("{}", app.perform(id, action)?);
     Ok(())
 }

@@ -30,6 +30,8 @@ fn help_is_available_without_a_config() {
     assert!(global.contains("section = \"VPN\""));
     assert!(global.contains("base_url"));
     assert!(global.contains("query_param"));
+    assert!(global.contains("--fnox-config-dir <path>"));
+    assert!(global.contains("adjacent fnox/config.toml"));
     assert_eq!(
         stdout(secsetter(root, &["-c", "missing.toml", "--help"])),
         global
@@ -47,12 +49,30 @@ fn help_is_available_without_a_config() {
     ] {
         assert!(global.contains(syntax));
         let help = stdout(secsetter(root, &["-c", "missing.toml", name, "--help"]));
-        assert!(help.starts_with(&format!("usage: secsetter [-c <file>] {syntax}\n")));
+        assert!(help.starts_with(&format!(
+            "usage: secsetter [-c <file>] [--fnox-config-dir <path>] {syntax}\n"
+        )));
     }
     let set = stdout(secsetter(root, &["set", "--help"]));
     assert!(set.contains("token from fnox without"));
     let clear = stdout(secsetter(root, &["clear", "--help"]));
     assert!(clear.contains("remove the matching element"));
+    assert_eq!(
+        stdout(secsetter(
+            root,
+            &[
+                "--fnox-config-dir",
+                "missing",
+                "-c",
+                "missing.toml",
+                "--help"
+            ]
+        )),
+        global,
+    );
+    let missing_dir = secsetter(root, &["--fnox-config-dir"]);
+    assert!(!missing_dir.status.success());
+    assert!(String::from_utf8_lossy(&missing_dir.stderr).contains("requires a directory path"));
 
     let unknown = secsetter(root, &["unknown", "--help"]);
     assert_eq!(unknown.status.code(), Some(1));
@@ -68,6 +88,7 @@ fn skill_prints_a_working_config_example_without_loading_a_config() {
     assert!(guide.contains("secsetter -c ./draft.toml validate"));
     assert!(guide.contains("section = \"VPN\""));
     assert!(guide.contains("key = [\"configuration\", \"options\", \"listenAddress\"]"));
+    assert!(guide.contains("fnox_config_dir = \"private-store\""));
     assert_eq!(
         stdout(secsetter(root, &["-c", "missing.toml", "skill"])),
         guide

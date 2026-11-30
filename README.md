@@ -86,6 +86,27 @@ Each `[[entries]]` table needs a unique, non-empty `id`, a `label`, and a `kind`
 
 Use an absolute path or start with `~/` or `$XDG_CONFIG_HOME/` for a `destination` or a file check's `path`. The `-c` option does not change how these prefixes expand. A `secret-field` or `field-set` check supports `format = "toml"`, `"yaml"`, `"json"`, `"netrc"`, or `"xml"`. For TOML, YAML, and JSON, write `key` as an array such as `["credentials", "token"]`. A dot inside a key is literal. Key paths cannot traverse arrays. For a `secret-field` write, the file and all parent objects or elements must exist.
 
+### Choose a fnox store
+
+The same fnox store applies to `fnox-file` restores and XML fields with a fnox source. To select a store for a SecSetter config, put this setting before the first `[[entries]]` table:
+
+```toml
+fnox_config_dir = "private-store"
+```
+
+SecSetter selects the store in this order:
+
+1. `--fnox-config-dir <path>`. Relative paths start at the calling directory.
+2. The top-level `fnox_config_dir`. Relative paths start beside the active SecSetter config, including a config selected with `-c`.
+3. The `fnox/` directory beside the active SecSetter config, if it contains `config.toml`.
+4. Normal fnox lookup, including an inherited `FNOX_CONFIG_DIR` and project config discovery.
+
+```sh
+secsetter -c ./setup/secsetter.toml --fnox-config-dir ./test-store restore vpn-profile
+```
+
+For a scoped store, SecSetter passes its `config.toml` directly to fnox and sets `FNOX_CONFIG_DIR` only for that process. This bypasses project config discovery. If the selected `config.toml` is missing or unreadable, the set or restore fails. `validate` and `list` do not resolve these secrets.
+
 ### Set an XML field or a Syncthing relay URL
 
 For a single text element, use `format = "xml"` and a key such as `["configuration", "credentials", "token"]`. Start with the root element. Use unqualified ASCII element names and UTF-8 XML without a `DOCTYPE`. SecSetter rejects namespaced elements with the same name at a step of the key. It can add a missing leaf element, and `clear` empties its text. An XML `field-set` login check tests for a non-empty single text element.
@@ -103,7 +124,7 @@ key = ["configuration", "options", "listenAddress"]
 source = { fnox = "SYNCTHING_RELAY_TOKEN", base_url = "relay://relay.example.com:22067/?id=RELAY-DEVICE-ID", query_param = "token" }
 ```
 
-Set `destination` to the path of your Syncthing XML file. Use the full, non-secret relay URL with its device ID and without the `token` parameter. Configure the named secret in fnox with the [age provider](https://fnox.jdx.dev/providers/age.html). Use a normal scalar secret without `as_file`. Fnox uses its normal configuration lookup from the current directory.
+Set `destination` to the path of your Syncthing XML file. Use the full, non-secret relay URL with its device ID and without the `token` parameter. Configure the named secret in fnox with the [age provider](https://fnox.jdx.dev/providers/age.html). Use a normal scalar secret without `as_file`.
 
 ```sh
 secsetter -c ./secsetter.toml set syncthing-relay

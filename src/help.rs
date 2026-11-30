@@ -1,21 +1,23 @@
 use std::ffi::OsStr;
 
-pub(crate) const USAGE: &str = "usage: secsetter [-c <file>] [command]";
+const GLOBAL_OPTIONS: &str = "[-c <file>] [--fnox-config-dir <path>]";
 pub(crate) const SKILL: &str = include_str!("../skills/secsetter/SKILL.md");
 
 pub(crate) fn print() {
     println!(
         "SecSetter installs templates, sets secrets, restores fnox files, and runs login actions.
 
-{USAGE}
+{}
 
 Without a command, SecSetter opens the terminal UI.
 Use the arrow keys or j/k to move through the entry list.
 
 Options:
-  -c <file>  Select a config file. Put this option before the command.
-             Relative paths start at the current directory.
-  --help     Show this help. Use <command> --help for command-specific help.
+  -c <file>                 Select a SecSetter config file.
+  --fnox-config-dir <path>   Select a fnox directory with config.toml.
+  --help                    Show this help or use <command> --help.
+  Put -c and --fnox-config-dir before the command. Relative paths start
+  at the current directory.
 
 Commands:
   validate                 Validate the config without running any actions.
@@ -43,6 +45,11 @@ Config options:
                For xml, list the root and child element names in key.
   source      For an XML URL field, set source = {{ fnox = \"KEY\", base_url = \"...\", query_param = \"token\" }}.
                SecSetter matches the URL after removal of that query parameter.
+  fnox_config_dir
+              Set this key at the top level. Relative paths start beside the
+              active SecSetter config file.
+              Order: CLI override, fnox_config_dir, adjacent fnox/config.toml,
+              then normal fnox lookup. A scoped store skips project lookup.
   commands    Set the ordered steps of a login entry as arrays of literal arguments.
   ready_when  Set optional login checks: file-exists, field-set, and command.
               Add json.matches to a command check to match JSON output.
@@ -50,7 +57,8 @@ Config options:
 
 Validate a draft: secsetter -c ./draft.toml validate
 For copyable TOML examples: secsetter skill
-Help and skill do not require a config file."
+Help and skill do not require a config file.",
+        usage("[command]")
     );
 }
 
@@ -115,8 +123,17 @@ Readiness checks do not prevent login. For examples, run 'secsetter skill'.",
             "Print the Markdown guide to writing and validating a SecSetter config.
 The guide includes examples for every entry kind.",
         ),
-        _ => return Err(format!("unknown command {command:?}\n{USAGE}")),
+        _ => {
+            return Err(format!(
+                "unknown command {command:?}\n{}",
+                usage("[command]")
+            ));
+        }
     };
-    println!("usage: secsetter [-c <file>] {syntax}\n\n{description}");
+    println!("{}\n\n{description}", usage(syntax));
     Ok(())
+}
+
+pub(crate) fn usage(command: &str) -> String {
+    format!("usage: secsetter {GLOBAL_OPTIONS} {command}")
 }
