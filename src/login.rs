@@ -2,7 +2,7 @@ mod json;
 
 use std::ffi::{CStr, CString, c_char};
 use std::fmt;
-use std::io::{PipeReader, PipeWriter, Read};
+use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 use std::{env, io, mem, ptr};
 
 use rustix::fs::{self, OFlags};
+use serde::Deserialize;
+
+use crate::{config::Config, fnox, secret_field::Source};
 
 pub(crate) use json::JsonCheck;
 
@@ -19,6 +22,44 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_CHECK_OUTPUT: usize = 64 * 1024;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum StdinSource {
+    Url(Source),
+    Secret(StdinSecret),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StdinSecret {
+    fnox: String,
+}
+
+impl StdinSource {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Url(source) => source.validate(),
+            Self::Secret(secret) => fnox::validate_secret_name(&secret.fnox),
+        }
+    }
+
+    fn resolve(&self, config: &Config) -> io::Result<Vec<u8>> {
+        let name = match self {
+            Self::Url(source) => &source.fnox,
+            Self::Secret(secret) => &secret.fnox,
+        };
+        let value = fnox::secret(config, name).map_err(io::Error::other)?;
+        match self {
+            Self::Url(source) => {
+                let token = std::str::from_utf8(&value)
+                    .map_err(|_| io::Error::other("URL token must be valid UTF-8"))?;
+                Ok(source.compose(token).into_bytes())
+            }
+            Self::Secret(_) => Ok(value),
+        }
+    }
+}
 
 pub(crate) struct InterruptGuard(libc::sigaction);
 
@@ -114,7 +155,12 @@ impl fmt::Display for Failure {
     }
 }
 
-pub(crate) fn run(commands: &[Vec<String>], interrupt: &InterruptGuard) -> Result<(), Failure> {
+pub(crate) fn run(
+    config: &Config,
+    commands: &[Vec<String>],
+    stdin: Option<&StdinSource>,
+    interrupt: &InterruptGuard,
+) -> Result<(), Failure> {
     for (index, command) in commands.iter().enumerate() {
         let failure = |result| Failure {
             step: index + 1,
@@ -125,7 +171,7 @@ pub(crate) fn run(commands: &[Vec<String>], interrupt: &InterruptGuard) -> Resul
         if interrupt.interrupted() {
             return Err(interrupted());
         }
-        let result = status(command);
+        let result = status(config, command, stdin, interrupt);
         if interrupt.interrupted() {
             return Err(interrupted());
         }
@@ -136,9 +182,50 @@ pub(crate) fn run(commands: &[Vec<String>], interrupt: &InterruptGuard) -> Resul
     Ok(())
 }
 
-fn status(command: &[String]) -> io::Result<ExitStatus> {
-    let pid = spawn(command, ptr::null(), ptr::null())?;
+fn status(
+    config: &Config,
+    command: &[String],
+    stdin: Option<&StdinSource>,
+    interrupt: &InterruptGuard,
+) -> io::Result<ExitStatus> {
+    let pid = if let Some(stdin) = stdin {
+        let value = stdin.resolve(config)?;
+        if interrupt.interrupted() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let (reader, mut writer) = io::pipe()?;
+        // shortcut: input must fit in one pipe buffer; stream it if larger secrets are needed.
+        fs::fcntl_setfl(&writer, OFlags::NONBLOCK)?;
+        writer.write_all(&value).map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                io::Error::other("configured stdin is too large for the pipe")
+            } else {
+                error
+            }
+        })?;
+        drop(writer);
+        spawn_with_stdin(command, &reader)?
+    } else {
+        spawn(command, ptr::null(), ptr::null())?
+    };
     Ok(wait_status(pid, 0)?.expect("blocking wait returns a status"))
+}
+
+fn spawn_with_stdin(command: &[String], reader: &PipeReader) -> io::Result<libc::pid_t> {
+    // SAFETY: The actions are initialized before use and destroyed after spawn.
+    unsafe {
+        let mut actions = mem::MaybeUninit::uninit();
+        spawn_result(libc::posix_spawn_file_actions_init(actions.as_mut_ptr()))?;
+        let mut actions = actions.assume_init();
+        let result = spawn_result(libc::posix_spawn_file_actions_adddup2(
+            &mut actions,
+            reader.as_raw_fd(),
+            libc::STDIN_FILENO,
+        ))
+        .and_then(|()| spawn(command, &actions, ptr::null()));
+        libc::posix_spawn_file_actions_destroy(&mut actions);
+        result
+    }
 }
 
 pub(crate) fn check(

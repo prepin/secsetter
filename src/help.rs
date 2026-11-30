@@ -51,6 +51,7 @@ Config options:
               Order: CLI override, fnox_config_dir, adjacent fnox/config.toml,
               then normal fnox lookup. A scoped store skips project lookup.
   commands    Set the ordered steps of a login entry as arrays of literal arguments.
+  stdin       Give one login command a fnox secret or a URL with a secret query parameter.
   ready_when  Set optional login checks: file-exists, field-set, and command.
               Add json.matches to a command check to match JSON output.
               list and the terminal UI run command checks from the config.
@@ -112,6 +113,10 @@ There is no confirmation prompt. The stored fnox copy remains available.",
 Set commands as arrays: commands = [[\"example\", \"login\"]].
 Each step starts with an executable and passes its remaining arguments literally.
 SecSetter does not interpret shell syntax. It stops at the first failure or interruption.
+For one command, set stdin = {{ fnox = \"KEY\" }} to read the secret from fnox.
+Add base_url and query_param to pass a URL with the secret in its query.
+SecSetter sends the value to the command on standard input without adding a newline.
+Readiness checks do not receive this input.
 If you set ready_when checks and all pass, list shows Login configured.
 A command check passes on exit 0 by default. If it sets json.matches, stdout
 must match that pattern too. Use on_miss = \"login-needed\" for a valid nonmatch.

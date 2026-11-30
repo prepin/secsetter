@@ -81,6 +81,7 @@ Each `[[entries]]` table needs a unique, non-empty `id`, a `label`, and a `kind`
 | `platforms` | All entries | Use `["linux"]`, `["macos"]`, or both. Omit it to include the entry on both platforms. |
 | `url` | `secret-file`, `secret-field` | Link to a token page. Use an absolute HTTP or HTTPS URL without embedded credentials. Keep token values out of the URL. |
 | `source` | XML `secret-field` | Get a named fnox secret and put it in one query parameter of a pinned URL. |
+| `stdin` | `login` with one command | Read a fnox secret and send it to the command on standard input. |
 | `privileged`, `owner`, `group` | File entries | If a file operation needs elevation, set `privileged = true`. Supply the Unix user and group names in `owner` and `group`. |
 | `ready_when` | `login` | Run the optional readiness checks described below. |
 
@@ -88,7 +89,8 @@ Use an absolute path or start with `~/` or `$XDG_CONFIG_HOME/` for a `destinatio
 
 ### Choose a fnox store
 
-The same fnox store applies to `fnox-file` restores and XML fields with a fnox source. To select a store for a SecSetter config, put this setting before the first `[[entries]]` table:
+The same fnox store applies to file restores, XML fields, and login input that use fnox.
+To select a store for a SecSetter config, put this setting before the first `[[entries]]` table:
 
 ```toml
 fnox_config_dir = "private-store"
@@ -169,6 +171,23 @@ The terminal UI hides empty sections and keeps config order within each section.
 ### Login readiness
 
 Put each login step in its own argument array in `commands`, even for a single step. Steps run in order and stop on the first failure or interruption. SecSetter passes arguments literally. If a step needs pipes or other shell syntax, specify a shell such as `sh -c` in the array.
+
+#### Send a secret to one command
+
+```toml
+[[entries]]
+id = "configure-relay"
+label = "Configure relay"
+kind = "login"
+commands = [["example-client", "set-relay-from-stdin"]]
+stdin = { fnox = "RELAY_TOKEN", base_url = "relay://relay.example.net:22067/?id=EXAMPLE", query_param = "token" }
+```
+
+For a raw secret, use `stdin = { fnox = "KEY" }`. For a URL, include both `base_url` and `query_param`.
+SecSetter sends the value through a pipe without adding a newline. The command must read standard input.
+The input must fit in one OS pipe buffer. Readiness checks do not get the secret.
+
+#### Check readiness
 
 | `ready_when` check | Fields and result |
 | --- | --- |

@@ -172,6 +172,14 @@ ready_when = [
 - A `file-exists` check accepts an empty regular file. A `field-set` check requires a non-empty string.
 - File checks describe local files. A command check reports the status that the command returns. A login action can run regardless of its status.
 
+### Login input from fnox
+
+Set `stdin = { fnox = "KEY" }` on a login entry with exactly one command.
+To pass a URL with a secret query parameter, also set `base_url` and `query_param`.
+Use the same URL fields as for an XML secret source.
+The command reads the value from a pipe, with no added newline.
+Readiness checks do not get this input.
+
 ### `.netrc` passwords
 
 Use `format = "netrc"` with `key = ["hostname", "password"]`. SecSetter matches the machine name without regard to ASCII case. The destination file and the machine entry must exist before you set a password.

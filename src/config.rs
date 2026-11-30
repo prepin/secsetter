@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{self, Mode, OFlags};
 use serde::Deserialize;
 
-use crate::login::JsonCheck;
+use crate::login::{JsonCheck, StdinSource};
 use crate::secret_field::{Format, Source};
 
 pub(crate) struct Config {
@@ -62,6 +62,7 @@ pub(crate) enum Kind {
     },
     Login {
         commands: Vec<Vec<String>>,
+        stdin: Option<StdinSource>,
         #[serde(default)]
         ready_when: Vec<LoginCheck>,
     },
@@ -261,6 +262,7 @@ impl Config {
                 }
                 Kind::Login {
                     commands,
+                    stdin,
                     ready_when,
                 } => {
                     if entry.privileged {
@@ -268,6 +270,12 @@ impl Config {
                     }
                     if commands.is_empty() {
                         return Err(invalid("commands must contain at least one step"));
+                    }
+                    if let Some(stdin) = stdin {
+                        if commands.len() != 1 {
+                            return Err(invalid("stdin requires exactly one login command"));
+                        }
+                        stdin.validate().map_err(invalid)?;
                     }
                     for (index, command) in commands.iter().enumerate() {
                         validate_command(command)

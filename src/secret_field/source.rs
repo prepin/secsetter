@@ -11,9 +11,9 @@ pub(crate) struct Source {
 
 impl Source {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.fnox.trim().is_empty() || self.fnox.chars().any(char::is_control) {
-            return Err("source.fnox must be a non-blank secret name without control characters");
-        }
+        crate::fnox::validate_secret_name(&self.fnox).map_err(
+            |_| "source.fnox must be a non-blank secret name without control characters",
+        )?;
         if self.query_param.trim().is_empty() || self.query_param.chars().any(char::is_control) {
             return Err("source.query_param must be non-blank and contain no control characters");
         }

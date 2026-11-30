@@ -6,6 +6,13 @@ use rustix::fs::{self, Mode, OFlags};
 
 use crate::config::Config;
 
+pub(crate) fn validate_secret_name(name: &str) -> Result<(), &'static str> {
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err("fnox must name a non-blank secret without control characters");
+    }
+    Ok(())
+}
+
 pub(crate) fn fetch(config: &Config, source: &str) -> Result<Vec<u8>, String> {
     let mut command = command(config)?;
     command.arg("get");

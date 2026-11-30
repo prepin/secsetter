@@ -76,6 +76,76 @@ fn cli_runs_steps_in_order_and_stops_at_the_first_failure() {
 }
 
 #[test]
+fn login_passes_a_fnox_secret_only_on_standard_input() {
+    for (source, expected) in [
+        (r#"{ fnox = "TEST_TOKEN" }"#, "one +&%"),
+        (
+            r#"{ fnox = "TEST_TOKEN", base_url = "relay://relay.example/?id=R", query_param = "token" }"#,
+            "relay://relay.example/?id=R&token=one+%2B%26%25",
+        ),
+    ] {
+        let config = ConfigDir::new(&format!(
+            r#"
+[[entries]]
+id = "demo"
+label = "Synthetic sign-in"
+kind = "login"
+commands = [["sh", "-c", 'test "$#" -eq 0 && test -z "${{TEST_TOKEN+x}}" && cat > "$OUT"', "demo"]]
+stdin = {source}
+ready_when = [{{ kind = "command", command = ["sh", "-c", 'test -z "$(cat)"'] }}]
+"#
+        ));
+        let path = config.0.path();
+        let fnox = path.join("fnox");
+        fs::write(
+            &fnox,
+            "#!/bin/sh\n: > \"$CALLED\"\ntest \"$*\" = 'get --refresh -- TEST_TOKEN' || exit 9\nprintf '%s\\n' 'one +&%'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fnox, fs::Permissions::from_mode(0o700)).unwrap();
+        let called = path.join("called");
+        let destination = path.join("result");
+        let command = |verb| {
+            config
+                .command()
+                .env("PATH", format!("{}:/usr/bin:/bin", path.display()))
+                .env("CALLED", &called)
+                .env("OUT", &destination)
+                .env_remove("TEST_TOKEN")
+                .arg(verb)
+                .args(if verb == "login" { &["demo"][..] } else { &[] })
+                .output()
+                .unwrap()
+        };
+        assert!(command("validate").status.success());
+        assert!(command("list").stdout.ends_with(b"Login configured\n"));
+        assert!(!called.exists());
+        let output = command("login");
+        assert!(output.status.success(), "{output:?}");
+        assert!(called.exists());
+        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+        assert_eq!(fs::read_to_string(destination).unwrap(), expected);
+    }
+}
+
+#[test]
+fn login_with_secret_input_rejects_multiple_commands() {
+    let config = ConfigDir::new(
+        r#"
+[[entries]]
+id = "demo"
+label = "Synthetic sign-in"
+kind = "login"
+commands = [["true"], ["true"]]
+stdin = { fnox = "TEST_TOKEN" }
+"#,
+    );
+    let output = config.command().arg("validate").output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("stdin requires exactly one"));
+}
+
+#[test]
 fn login_status_requires_all_local_checks_and_never_runs_login_steps() {
     let config = ConfigDir::new(&format!(
         r#"{LOGIN}

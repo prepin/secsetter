@@ -112,11 +112,11 @@ fn run() -> Result<ExitCode, String> {
         [command, id] if command == "login" => {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
             let app = load()?;
-            let commands = app.login_commands(id)?;
+            let entry = app.login_entry(id)?;
             let result = {
                 let interrupt = login::InterruptGuard::new()
                     .map_err(|error| format!("login {id:?}: {error}"))?;
-                login::run(commands, &interrupt)
+                app.run_login(entry, &interrupt)
             };
             if let Err(failure) = result {
                 eprintln!("secsetter: login {id:?}: {failure}");

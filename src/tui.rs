@@ -250,9 +250,9 @@ pub(crate) fn run(app: &App) -> io::Result<()> {
                                 None => "Set canceled".into(),
                             };
                         }
-                        Kind::Login { commands, .. } => {
+                        Kind::Login { .. } => {
                             let result = screen.with_terminal(
-                                |interrupt| login::run(commands, interrupt),
+                                |interrupt| app.run_login(entry, interrupt),
                                 |result| {
                                     result
                                         .as_ref()

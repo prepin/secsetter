@@ -122,11 +122,26 @@ impl App {
         Ok(entry)
     }
 
-    pub fn login_commands(&self, id: &str) -> Result<&[Vec<String>], String> {
-        match &self.entry(id)?.kind {
-            Kind::Login { commands, .. } => Ok(commands),
+    pub fn login_entry(&self, id: &str) -> Result<&Entry, String> {
+        let entry = self.entry(id)?;
+        match entry.kind {
+            Kind::Login { .. } => Ok(entry),
             _ => Err(format!("login does not match entry {id:?}")),
         }
+    }
+
+    pub fn run_login(
+        &self,
+        entry: &Entry,
+        interrupt: &login::InterruptGuard,
+    ) -> Result<(), login::Failure> {
+        let Kind::Login {
+            commands, stdin, ..
+        } = &entry.kind
+        else {
+            unreachable!("only login entries can run commands");
+        };
+        login::run(&self.config, commands, stdin.as_ref(), interrupt)
     }
 
     pub fn perform(&self, id: &str, action: Action<'_>) -> Result<&'static str, String> {
