@@ -21,7 +21,7 @@ Commands:
   validate                 Validate the config without running any actions.
   list                     List applicable entries and their status.
   install <id> [--replace]  Install a template.
-  set <id>                 Write a secret from standard input.
+  set <id>                 Write a secret from standard input or a configured fnox source.
   clear <id>               Clear a secret field or remove a local secret file.
   restore <id> [--replace]  Restore a file from fnox.
   login <id>               Run the configured login steps in the current terminal.
@@ -38,8 +38,11 @@ Config options:
   url         Link a secret-file or secret-field entry to its token page.
               Use an absolute HTTP(S) URL without credentials. Press o in the
               list, or press Ctrl+O or click Open token page in the popup.
-  format      Use toml, yaml, json, or netrc for secret-field and field-set.
-              For netrc, use key = [\"hostname\", \"password\"].
+  format      Use toml, yaml, json, netrc, or xml for secret-field and field-set.
+               For netrc, use key = [\"hostname\", \"password\"].
+               For xml, list the root and child element names in key.
+  source      For an XML URL field, set source = {{ fnox = \"KEY\", base_url = \"...\", query_param = \"token\" }}.
+               SecSetter matches the URL after removal of that query parameter.
   commands    Set the ordered steps of a login entry as arrays of literal arguments.
   ready_when  Set optional login checks: file-exists, field-set, and command.
               Add json.matches to a command check to match JSON output.
@@ -77,14 +80,17 @@ templates/ beside the config file.
         ),
         Some("set") => (
             "set <id>",
-            "Set the manual secret identified by <id>. Supply a non-empty secret on
-non-terminal standard input. An existing secret is replaced.
-For a netrc entry, supply one unquoted token with no trailing newline.",
+            "Set the secret identified by <id>. An existing secret is replaced.
+For a manual entry, supply a non-empty secret on non-terminal standard input.
+For a netrc entry, supply one unquoted token with no trailing newline.
+For an XML entry with a source, SecSetter gets the token from fnox without
+reading standard input. For a Syncthing example, run 'secsetter skill'.",
         ),
         Some("clear") => (
             "clear <id>",
             "Empty the secret field or remove the local file identified by <id>.
 For a netrc entry, remove the password field and keep the machine block.
+For an XML entry with a source, remove the matching element, even without a token.
 There is no confirmation prompt. The stored fnox copy remains available.",
         ),
         Some("restore") => (

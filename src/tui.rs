@@ -172,7 +172,9 @@ pub(crate) fn run(app: &App) -> io::Result<()> {
             KeyCode::Delete => {
                 if let Some(entry) = entry {
                     match app.status(entry) {
-                        Status::Set => confirm = Some(Confirmation::new("Clear", Action::Clear)),
+                        status if status.can_clear() => {
+                            confirm = Some(Confirmation::new("Clear", Action::Clear));
+                        }
                         Status::NotSet => notice = "Nothing to clear: secret is not set".into(),
                         Status::Unknown(error) => notice = format!("{}: {error}", view::SHRUG),
                         status @ Status::Blocked(_) => {
@@ -232,13 +234,18 @@ pub(crate) fn run(app: &App) -> io::Result<()> {
                                 Err(error) => notice = error.for_write(),
                             }
                         }
+                        Kind::SecretField {
+                            source: Some(_), ..
+                        } => {
+                            notice = perform(app, &mut screen, entry, Action::Set(None))?;
+                        }
                         Kind::SecretFile { .. } | Kind::SecretField { .. } => {
                             notice = match prompt_secret(&mut screen, &view, &mut browser)? {
                                 Some(secret) => perform(
                                     app,
                                     &mut screen,
                                     entry,
-                                    Action::Set(&mut secret.as_bytes()),
+                                    Action::Set(Some(&mut secret.as_bytes())),
                                 )?,
                                 None => "Set canceled".into(),
                             };

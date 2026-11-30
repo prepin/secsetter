@@ -76,14 +76,14 @@ fn run() -> Result<ExitCode, String> {
         }
         [command, id] if command == "set" => {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
+            let app = App::load(config_path)?;
             let stdin = io::stdin();
-            if stdin.is_terminal() {
-                return Err("set requires non-terminal standard input".into());
-            }
-            println!(
-                "{}",
-                App::load(config_path)?.perform(id, Action::Set(&mut stdin.lock()))?
-            );
+            let result = if app.entry(id)?.has_field_source() || stdin.is_terminal() {
+                app.perform(id, Action::Set(None))?
+            } else {
+                app.perform(id, Action::Set(Some(&mut stdin.lock())))?
+            };
+            println!("{result}");
         }
         [command, id] if command == "clear" => {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;

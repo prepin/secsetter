@@ -103,6 +103,61 @@ fn failure(output: Output, reason: &str) -> String {
 }
 
 #[test]
+fn xml_manual_fields_add_and_clear_text_and_keep_the_rest_of_the_document() {
+    let fixture = Fixture::with_key("xml", "xml", r#"["root", "credentials", "token"]"#);
+    let path = fixture.destination();
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let original = "<?xml version='1.0'?>\r\n<root><!-- keep --><credentials note='>'/><other><![CDATA[<token>unrelated</token>]]></other></root>";
+    fs::write(&path, original).unwrap();
+    assert_eq!(fixture.list(), "token\tGitLab token\tNot set\n");
+    assert_eq!(
+        success(fixture.set("synthetic<&>é\r\n".as_bytes())),
+        "Set\n"
+    );
+    let applied = original.replace(
+        "<credentials note='>'/>",
+        "<credentials note='>'><token>synthetic&lt;&amp;&gt;é&#13;\n</token></credentials>",
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), applied);
+    assert_eq!(fixture.list(), "token\tGitLab token\tSet\n");
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    failure(
+        fixture.set(b"secret-value\0"),
+        "characters that XML cannot store",
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), applied);
+
+    let config = fixture.root.join("secsetter/config.toml");
+    writeln!(
+        OpenOptions::new().append(true).open(config).unwrap(),
+        r#"
+[[entries]]
+id = "login"
+label = "XML login"
+kind = "login"
+commands = [["true"]]
+ready_when = [
+  {{ kind = "field-set", path = "$XDG_CONFIG_HOME/glab/config.xml", format = "xml", key = ["root", "credentials", "token"] }},
+]
+"#
+    ).unwrap();
+    assert!(
+        fixture
+            .list()
+            .contains("login\tXML login\tLogin configured\n")
+    );
+    assert_eq!(
+        success(fixture.command().args(["clear", "token"]).output().unwrap()),
+        "Cleared\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        applied.replace("synthetic&lt;&amp;&gt;é&#13;\n", "")
+    );
+    assert!(fixture.list().contains("login\tXML login\tLogin needed\n"));
+}
+
+#[test]
 fn netrc_sets_and_clears_only_the_selected_machine_password() {
     let fixture = Fixture::with_key("netrc", "netrc", r#"["gitlab.example.com", "password"]"#);
     let path = fixture.destination();

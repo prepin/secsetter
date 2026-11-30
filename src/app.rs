@@ -8,10 +8,11 @@ use crate::fnox;
 use crate::login;
 use crate::paths::{self, Location, PathError};
 use crate::privileged;
+use crate::secret_field::FieldStatus;
 
 pub(crate) enum Action<'a> {
     Install { replace: bool },
-    Set(&'a mut dyn Read),
+    Set(Option<&'a mut dyn Read>),
     Restore { replace: bool },
     Clear,
 }
@@ -21,6 +22,7 @@ pub(crate) enum Status {
     NotInstalled,
     Set,
     NotSet,
+    UrlWithoutToken,
     LoginConfigured,
     LoginNeeded,
     Blocked(PathError),
@@ -30,13 +32,19 @@ pub(crate) enum Status {
     Untracked,
 }
 
+impl Status {
+    pub fn can_clear(&self) -> bool {
+        matches!(self, Self::Set | Self::UrlWithoutToken)
+    }
+}
+
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Installed => f.write_str("Installed"),
             Self::NotInstalled => f.write_str("Not installed"),
             Self::Set => f.write_str("Set"),
-            Self::NotSet => f.write_str("Not set"),
+            Self::NotSet | Self::UrlWithoutToken => f.write_str("Not set"),
             Self::LoginConfigured => f.write_str("Login configured"),
             Self::LoginNeeded => f.write_str("Login needed"),
             Self::Blocked(error) => write!(f, "Blocked: {error}"),
@@ -76,10 +84,12 @@ impl App {
                 destination,
                 format,
                 key,
+                source,
             } => {
-                return match format.is_set(destination, key) {
-                    Ok(true) => Status::Set,
-                    Ok(false) | Err(PathError::Missing(_)) => Status::NotSet,
+                return match format.status(destination, key, source.as_ref()) {
+                    Ok(FieldStatus::Set) => Status::Set,
+                    Ok(FieldStatus::UrlWithoutToken) => Status::UrlWithoutToken,
+                    Ok(FieldStatus::NotSet) | Err(PathError::Missing(_)) => Status::NotSet,
                     Err(error @ PathError::Blocked(..)) => Status::Blocked(error),
                     Err(error) => Status::Unknown(error),
                 };
@@ -163,57 +173,54 @@ impl App {
                 })?;
                 Ok("Restored")
             }
-            (Action::Set(input), kind @ (Kind::SecretFile { .. } | Kind::SecretField { .. })) => {
-                let mut bytes = Vec::new();
-                input
-                    .read_to_end(&mut bytes)
-                    .map_err(|error| format!("set {id:?}: read secret input: {error}"))?;
-                if bytes.is_empty() {
-                    return Err(format!("set {id:?}: secret input is empty"));
-                }
-                let (destination, operation) = match kind {
-                    Kind::SecretFile { destination } => (destination, FileWrite::Replace),
-                    Kind::SecretField {
-                        destination,
-                        format,
-                        key,
-                    } => (
-                        destination,
-                        FileWrite::Field {
-                            format: *format,
-                            key: key.clone(),
-                        },
-                    ),
-                    _ => unreachable!("set requires a manual secret entry"),
+            (action @ (Action::Set(_) | Action::Clear), kind) => {
+                let clearing = matches!(action, Action::Clear);
+                let (verb, message) = if clearing {
+                    ("clear", "Cleared")
+                } else {
+                    ("set", "Set")
                 };
-                write(entry, destination, operation, &bytes)
-                    .map_err(|error| format!("set {id:?}: {error}"))?;
-                Ok("Set")
-            }
-            (Action::Clear, kind) => {
-                let (destination, operation) = match kind {
-                    Kind::SecretFile { destination } | Kind::FnoxFile { destination, .. } => {
-                        (destination, FileWrite::Remove)
+                let action_error = |error| format!("{verb} {id:?}: {error}");
+                let (destination, operation, source) = match kind {
+                    Kind::SecretFile { destination } | Kind::FnoxFile { destination, .. }
+                        if clearing =>
+                    {
+                        (destination, FileWrite::Remove, None)
                     }
+                    Kind::SecretFile { destination } => (destination, FileWrite::Replace, None),
                     Kind::SecretField {
                         destination,
                         format,
                         key,
+                        source,
                     } => (
                         destination,
                         FileWrite::Field {
                             format: *format,
                             key: key.clone(),
+                            source: source.clone(),
                         },
+                        source.as_ref(),
                     ),
-                    _ => return Err(format!("clear does not match entry {id:?}")),
+                    _ => return Err(format!("{verb} does not match entry {id:?}")),
                 };
-                write(entry, destination, operation, &[])
-                    .map_err(|error| format!("clear {id:?}: {error}"))?;
-                Ok("Cleared")
+                let bytes = match (action, source) {
+                    (Action::Set(_), Some(source)) => {
+                        fnox::secret(&source.fnox).map_err(action_error)?
+                    }
+                    (Action::Set(Some(input)), None) => read_secret(input).map_err(action_error)?,
+                    (Action::Set(None), None) => {
+                        return Err(action_error(
+                            "set requires non-terminal standard input".into(),
+                        ));
+                    }
+                    (Action::Clear, _) => Vec::new(),
+                    _ => unreachable!("only set and clear reach the secret writer"),
+                };
+                write(entry, destination, operation, &bytes).map_err(action_error)?;
+                Ok(message)
             }
             (Action::Install { .. }, _) => Err(format!("install does not match entry {id:?}")),
-            (Action::Set(_), _) => Err(format!("set does not match entry {id:?}")),
             (Action::Restore { .. }, _) => Err(format!("restore does not match entry {id:?}")),
         }
     }
@@ -236,7 +243,11 @@ pub(crate) fn login_status(checks: &[LoginCheck], cancelled: impl Fn() -> bool) 
                     .and_then(|location| location.regular_file())
                     .map(|_| true),
             ),
-            LoginCheck::FieldSet { path, format, key } => file_status(format.is_set(path, key)),
+            LoginCheck::FieldSet { path, format, key } => file_status(
+                format
+                    .status(path, key, None)
+                    .map(|status| matches!(status, FieldStatus::Set)),
+            ),
             LoginCheck::Command { command, json } => {
                 login::check(command, json.as_ref(), &cancelled).map_err(|error| {
                     Status::CheckError(format!("ready_when command {}: {error}", index + 1))
@@ -252,6 +263,17 @@ pub(crate) fn login_status(checks: &[LoginCheck], cancelled: impl Fn() -> bool) 
         }
     }
     unknown.unwrap_or(Status::LoginConfigured)
+}
+
+fn read_secret(input: &mut dyn Read) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    input
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("read secret input: {error}"))?;
+    if bytes.is_empty() {
+        return Err("secret input is empty".into());
+    }
+    Ok(bytes)
 }
 
 pub(crate) enum CopyDestination {

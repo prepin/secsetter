@@ -9,7 +9,7 @@ use rustix::fs::{self, Mode, OFlags};
 use serde::Deserialize;
 
 use crate::login::JsonCheck;
-use crate::secret_field::Format;
+use crate::secret_field::{Format, Source};
 
 pub(crate) struct Config {
     pub directory: OwnedFd,
@@ -52,6 +52,7 @@ pub(crate) enum Kind {
         destination: PathBuf,
         format: Format,
         key: Vec<String>,
+        source: Option<Source>,
     },
     FnoxFile {
         source: String,
@@ -89,6 +90,16 @@ enum Platform {
 }
 
 impl Entry {
+    pub fn has_field_source(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::SecretField {
+                source: Some(_),
+                ..
+            }
+        )
+    }
+
     pub fn ownership(&self) -> Option<(&str, &str)> {
         self.privileged
             .then(|| self.owner.as_deref().zip(self.group.as_deref()).unwrap())
@@ -194,8 +205,14 @@ impl Config {
                     ));
                 }
             }
-            if let Kind::SecretField { format, key, .. } = &entry.kind {
-                format.validate_key(key).map_err(invalid)?;
+            if let Kind::SecretField {
+                format,
+                key,
+                source,
+                ..
+            } = &entry.kind
+            {
+                format.validate(key, source.as_ref()).map_err(invalid)?;
             }
             let destination = match &mut entry.kind {
                 Kind::Template {
@@ -244,7 +261,7 @@ impl Config {
                         let path = match check {
                             LoginCheck::FileExists { path } => path,
                             LoginCheck::FieldSet { path, format, key } => {
-                                format.validate_key(key).map_err(invalid_check)?;
+                                format.validate(key, None).map_err(invalid_check)?;
                                 path
                             }
                             LoginCheck::Command { command, json } => {

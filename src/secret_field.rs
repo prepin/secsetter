@@ -1,6 +1,8 @@
 mod json;
 mod netrc;
+mod source;
 mod toml;
+mod xml;
 mod yaml;
 
 use std::fs::File;
@@ -11,13 +13,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::{Location, PathError};
 
+pub(crate) use source::Source;
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Format {
     Json,
     Netrc,
     Toml,
+    Xml,
     Yaml,
+}
+
+pub(crate) enum FieldStatus {
+    NotSet,
+    Set,
+    UrlWithoutToken,
 }
 
 enum EditError {
@@ -26,36 +37,62 @@ enum EditError {
 }
 
 impl Format {
-    pub fn validate_key(self, key: &[String]) -> Result<(), &'static str> {
+    pub fn validate(self, key: &[String], source: Option<&Source>) -> Result<(), &'static str> {
+        if let Some(source) = source {
+            if !matches!(self, Self::Xml) {
+                return Err("a URL source requires format = \"xml\"");
+            }
+            source.validate()?;
+        }
         if matches!(self, Self::Netrc) {
             return netrc::validate_key(key);
         }
         if key.is_empty() {
             return Err("key must contain at least one name");
         }
+        if matches!(self, Self::Xml) {
+            return xml::validate_key(key);
+        }
         Ok(())
     }
 
-    pub fn is_set(self, destination: &Path, key: &[String]) -> Result<bool, PathError> {
+    pub fn status(
+        self,
+        destination: &Path,
+        key: &[String],
+        source: Option<&Source>,
+    ) -> Result<FieldStatus, PathError> {
         let mut file = Location::destination(destination, false)?.open_regular()?;
         let document = read_document(&mut file, destination)?;
-        self.document_is_set(document, key)
+        self.document_status(document, key, source)
             .map_err(|reason| PathError::Blocked(destination.to_owned(), reason))
     }
 
-    fn document_is_set(self, document: String, key: &[String]) -> Result<bool, &'static str> {
-        match self {
+    fn document_status(
+        self,
+        document: String,
+        key: &[String],
+        source: Option<&Source>,
+    ) -> Result<FieldStatus, &'static str> {
+        let is_set = match self {
             Self::Json => json::is_set(document, key),
             Self::Netrc => netrc::is_set(&document, &key[0]),
             Self::Toml => toml::is_set(document, key),
+            Self::Xml => return xml::status(&document, key, source),
             Self::Yaml => yaml::is_set(document, key),
-        }
+        }?;
+        Ok(if is_set {
+            FieldStatus::Set
+        } else {
+            FieldStatus::NotSet
+        })
     }
 
     pub fn write(
         self,
         location: &Location<'_>,
         key: &[String],
+        source: Option<&Source>,
         bytes: &[u8],
     ) -> Result<(), String> {
         let destination = location.path();
@@ -69,11 +106,16 @@ impl Format {
             Err(error) => return Err(file_error(error)),
         };
         let document = read_document(&mut file, destination).map_err(file_error)?;
-        if !matches!(self, Self::Netrc)
+        if !matches!(self, Self::Netrc | Self::Xml)
             && value.is_empty()
-            && !self
-                .document_is_set(document.clone(), key)
-                .map_err(|reason| file_error(PathError::Blocked(destination.to_owned(), reason)))?
+            && matches!(
+                self.document_status(document.clone(), key, source)
+                    .map_err(|reason| file_error(PathError::Blocked(
+                        destination.to_owned(),
+                        reason
+                    )))?,
+                FieldStatus::NotSet
+            )
         {
             return Ok(());
         }
@@ -81,6 +123,7 @@ impl Format {
             Self::Json => json::edit(document, key, value).map(Some),
             Self::Netrc => netrc::edit(document, &key[0], value),
             Self::Toml => toml::edit(document, key, value).map(Some),
+            Self::Xml => xml::edit(document, key, source, value).map_err(EditError::Blocked),
             Self::Yaml => yaml::edit(document, key, value).map(Some),
         }
         .map_err(|error| match error {

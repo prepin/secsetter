@@ -4,7 +4,7 @@ use rustix::process::{Gid, Uid};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{Location, PathError, WriteInterrupts};
-use crate::secret_field::Format;
+use crate::secret_field::{Format, Source};
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -12,7 +12,11 @@ pub(crate) enum FileWrite {
     Create,
     Replace,
     ReplaceTemplate,
-    Field { format: Format, key: Vec<String> },
+    Field {
+        format: Format,
+        key: Vec<String>,
+        source: Option<Source>,
+    },
     Remove,
 }
 
@@ -36,9 +40,14 @@ impl FileWrite {
             Self::Remove if !bytes.is_empty() => return Err("unexpected input for removal".into()),
             _ => {}
         }
-        if let Self::Field { format, key } = self {
+        if let Self::Field {
+            format,
+            key,
+            source,
+        } = self
+        {
             format
-                .validate_key(key)
+                .validate(key, source.as_ref())
                 .map_err(|error| format!("{path:?}: {error}"))?;
         }
         let _interrupts =
@@ -66,7 +75,13 @@ impl FileWrite {
                 .lock()
                 .and_then(|locked| locked.write_file(bytes))
                 .map_err(PathError::for_write)?,
-            Self::Field { format, key } => format.write(&location, key, bytes)?,
+            Self::Field {
+                format,
+                key,
+                source,
+            } => {
+                format.write(&location, key, source.as_ref(), bytes)?;
+            }
             Self::Remove => location
                 .lock()
                 .and_then(|locked| locked.remove_file())

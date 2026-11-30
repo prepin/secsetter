@@ -12,7 +12,7 @@ SecSetter gives you one terminal screen for the setup steps that still need you:
 - **Restore a private config.** Fetch a backed-up file from [fnox](https://fnox.jdx.dev/) and write it where the application expects it.
 - **Repeat the same setup across machines.** Keep the SecSetter TOML config and non-secret templates in your dotfiles. Put real secrets in the application files or your secret store.
 
-SecSetter can write a whole secret file, update one field in TOML, YAML, or JSON, or set one machine's password in `.netrc`. Login actions run commands in order. Optional readiness checks can inspect local files, command exit codes, or JSON output.
+SecSetter can write a whole secret file, update one field in TOML, YAML, JSON, or XML, or set one machine's password in `.netrc`. Login actions run commands in order. Optional readiness checks can inspect local files, command exit codes, or JSON output.
 
 ## Install
 
@@ -70,7 +70,7 @@ Each `[[entries]]` table needs a unique, non-empty `id`, a `label`, and a `kind`
 | `kind` | Required fields | Action |
 | --- | --- | --- |
 | `template` | `source`, `destination` | Install a non-secret file. The `source` path is relative to `templates/` beside the selected config. |
-| `secret-field` | `destination`, `format`, `key` | Set a string field in TOML, YAML, or JSON, or a password in `.netrc`. |
+| `secret-field` | `destination`, `format`, `key` | Set a string field in TOML, YAML, JSON, or XML, or a password in `.netrc`. |
 | `secret-file` | `destination` | Write a whole file from secret input. |
 | `fnox-file` | `source`, `destination` | Restore a whole file from fnox. The `source` is a literal fnox key. The restore requires `fnox` on `PATH`. |
 | `login` | `commands` | Run login steps in the current terminal. Add `ready_when` to show a login status. |
@@ -80,10 +80,40 @@ Each `[[entries]]` table needs a unique, non-empty `id`, a `label`, and a `kind`
 | `section` | All entries | Group related entries of any kind in the terminal UI. Use a non-blank name without control characters. |
 | `platforms` | All entries | Use `["linux"]`, `["macos"]`, or both. Omit it to include the entry on both platforms. |
 | `url` | `secret-file`, `secret-field` | Link to a token page. Use an absolute HTTP or HTTPS URL without embedded credentials. Keep token values out of the URL. |
+| `source` | XML `secret-field` | Get a named fnox secret and put it in one query parameter of a pinned URL. |
 | `privileged`, `owner`, `group` | File entries | If a file operation needs elevation, set `privileged = true`. Supply the Unix user and group names in `owner` and `group`. |
 | `ready_when` | `login` | Run the optional readiness checks described below. |
 
-Use an absolute path or start with `~/` or `$XDG_CONFIG_HOME/` for a `destination` or a file check's `path`. The `-c` option does not change how these prefixes expand. A `secret-field` or `field-set` check supports `format = "toml"`, `"yaml"`, `"json"`, or `"netrc"`. For TOML, YAML, and JSON, write `key` as an array such as `["credentials", "token"]`. A dot inside a key is literal. Key paths cannot traverse arrays. For a `secret-field` write, the file and all parent objects must exist.
+Use an absolute path or start with `~/` or `$XDG_CONFIG_HOME/` for a `destination` or a file check's `path`. The `-c` option does not change how these prefixes expand. A `secret-field` or `field-set` check supports `format = "toml"`, `"yaml"`, `"json"`, `"netrc"`, or `"xml"`. For TOML, YAML, and JSON, write `key` as an array such as `["credentials", "token"]`. A dot inside a key is literal. Key paths cannot traverse arrays. For a `secret-field` write, the file and all parent objects or elements must exist.
+
+### Set an XML field or a Syncthing relay URL
+
+For a single text element, use `format = "xml"` and a key such as `["configuration", "credentials", "token"]`. Start with the root element. Use unqualified ASCII element names and UTF-8 XML without a `DOCTYPE`. SecSetter rejects namespaced elements with the same name at a step of the key. It can add a missing leaf element, and `clear` empties its text. An XML `field-set` login check tests for a non-empty single text element.
+
+For a repeated URL element, add a `source` table. This example uses a private Syncthing relay:
+
+```toml
+[[entries]]
+id = "syncthing-relay"
+label = "Syncthing private relay"
+kind = "secret-field"
+destination = "$XDG_CONFIG_HOME/syncthing/config.xml"
+format = "xml"
+key = ["configuration", "options", "listenAddress"]
+source = { fnox = "SYNCTHING_RELAY_TOKEN", base_url = "relay://relay.example.com:22067/?id=RELAY-DEVICE-ID", query_param = "token" }
+```
+
+Set `destination` to the path of your Syncthing XML file. Use the full, non-secret relay URL with its device ID and without the `token` parameter. Configure the named secret in fnox with the [age provider](https://fnox.jdx.dev/providers/age.html). Use a normal scalar secret without `as_file`. Fnox uses its normal configuration lookup from the current directory.
+
+```sh
+secsetter -c ./secsetter.toml set syncthing-relay
+```
+
+You can also press Enter on the entry in the terminal UI. SecSetter gets the token from fnox without a prompt or standard input. It encodes the token for the URL and escapes the URL for XML. Run the same action after you rotate the secret in fnox.
+
+SecSetter matches the full URL text after removal of the managed query parameter. All other query parameters must have the same spelling and order as in `base_url`. If no element matches, SecSetter adds one. It leaves `default`, other listeners, and XML outside the selected element unchanged. Duplicate matches, duplicate parent elements, or duplicate managed query parameters in a matching URL block the action.
+
+`list` reports **Set** when the matching URL has a non-empty token. `clear syncthing-relay` removes the matching element, even without a token. Neither action calls fnox or changes the secret there. Stop Syncthing before editing its file, then restart it to load the change.
 
 ### Set a `.netrc` password
 

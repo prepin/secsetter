@@ -20,6 +20,17 @@ source = "~/.config/VPN $HOME; profile.conf"
 destination = "$XDG_CONFIG_HOME/secrets/token"
 "#;
 
+const RELAY_CONFIG: &str = r#"
+[[entries]]
+id = "relay"
+label = "Syncthing private relay"
+kind = "secret-field"
+destination = "$XDG_CONFIG_HOME/secrets/token"
+format = "xml"
+key = ["configuration", "options", "listenAddress"]
+source = { fnox = "RELAY_TOKEN", base_url = "relay://relay.example.com:22067/?id=PINNED&timeout=10", query_param = "token" }
+"#;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -96,6 +107,25 @@ destination = "$XDG_CONFIG_HOME/secrets/token"
         fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
+    fn relay_fnox_stub(&self, body: &str) {
+        let executable = self.root.join("fnox");
+        fs::write(
+            &executable,
+            format!(
+                r#"#!/bin/sh
+[ "$#" = 4 ] && [ "$1" = get ] && [ "$2" = --refresh ] &&
+  [ "$3" = -- ] && [ "$4" = RELAY_TOKEN ] || exit 45
+[ "$FNOX_NON_INTERACTIVE" = 1 ] || exit 46
+if read -r unexpected; then exit 47; fi
+printf x >> "$XDG_CONFIG_HOME/fnox-called"
+{body}
+"#,
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     fn restore(&self, replace: bool) -> Output {
         let mut command = self.command();
         command.args(["restore", "profile"]);
@@ -135,6 +165,248 @@ fn success(output: Output) -> String {
 fn assert_private_file(path: &Path, expected: &[u8]) {
     assert_eq!(fs::read(path).unwrap(), expected);
     assert_eq!(fs::metadata(path).unwrap().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn cli_sets_rotates_and_clears_only_the_pinned_relay() {
+    let fixture = Fixture::with_config(RELAY_CONFIG);
+    let path = fixture.destination();
+    let called = fixture.root.join("fnox-called");
+    let set = || {
+        let mut command = fixture.command();
+        command.args(["set", "relay"]);
+        command
+    };
+    let set_status = "relay\tSyncthing private relay\tSet\n";
+    let unset_status = "relay\tSyncthing private relay\tNot set\n";
+    assert_eq!(fixture.list(), unset_status);
+    assert_eq!(success(fixture.clear("relay")), "Cleared\n");
+    assert!(!path.parent().unwrap().exists());
+    assert!(!called.exists());
+    fixture.relay_fnox_stub(r#"printf 'synthetic +&<%% café\n\n'"#);
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let original = concat!(
+        "<?xml version='1.0' encoding='UTF-8'?>\r\n",
+        "<configuration version='37'><options>\r\n",
+        "  <listenAddress>default</listenAddress>\r\n",
+        "  <listenAddress>tcp://0.0.0.0:22000</listenAddress>\r\n",
+        "  <listenAddress>relay://relay.example.com:22067/?id=PINNED-OTHER&amp;timeout=10&amp;token=other</listenAddress>\r\n",
+        "  <listenAddress>relay://relay.example.com:22067/?id=PINNED&amp;timeout=100&amp;token=other</listenAddress>\r\n",
+        "  <listenAddress>relay://relay.example.com:22067/?timeout=10&amp;id=PINNED&amp;token=other</listenAddress>\r\n",
+        "  <!-- Keep this comment -->\r\n",
+        "</options><gui enabled='true'/><ext:other xmlns:ext='urn:example'/></configuration>\r\n",
+    );
+    fs::write(&path, original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(fixture.list(), unset_status);
+
+    let (_master, slave) = terminal();
+    let first = set().stdin(slave).output().unwrap();
+    assert!(first.stderr.is_empty());
+    assert_eq!(success(first), "Set\n");
+    assert_eq!(fixture.list(), set_status);
+    let first_element = "<listenAddress>relay://relay.example.com:22067/?id=PINNED&amp;timeout=10&amp;token=synthetic+%2B%26%3C%25+caf%C3%A9%0A</listenAddress>";
+    let applied = original.replace("</options>", &format!("{first_element}</options>"));
+    assert_private_file(&path, applied.as_bytes());
+    assert_eq!(fs::read(&called).unwrap(), b"x");
+    assert_eq!(success(set().output().unwrap()), "Set\n");
+    assert_private_file(&path, applied.as_bytes());
+
+    // An existing parameter can use percent-encoded spelling and appear anywhere in the query.
+    let alternate = "<listenAddress label='private > relay'>relay://relay.example.com:22067/?id=PINNED&amp;%74oken=synthetic-old&amp;timeout=10</listenAddress>";
+    fs::write(&path, applied.replace(first_element, alternate)).unwrap();
+    assert_eq!(fixture.list(), set_status);
+    fixture.relay_fnox_stub(r#"printf 'synthetic-rotated\n'"#);
+    assert_eq!(success(set().output().unwrap()), "Set\n");
+    let rotated = applied.replace(first_element, "<listenAddress label='private > relay'>relay://relay.example.com:22067/?id=PINNED&amp;timeout=10&amp;token=synthetic-rotated</listenAddress>");
+    assert_private_file(&path, rotated.as_bytes());
+    assert_eq!(fixture.list(), set_status);
+    assert_eq!(success(fixture.clear("relay")), "Cleared\n");
+    assert_eq!(success(fixture.clear("relay")), "Cleared\n");
+    assert_eq!(fixture.list(), unset_status);
+    assert_private_file(&path, original.as_bytes());
+    assert_eq!(fs::read(&called).unwrap(), b"xxx");
+
+    let bare = original.replace("</options>", "<listenAddress>relay://relay.example.com:22067/?id=PINNED&amp;timeout=10</listenAddress></options>");
+    fs::write(&path, &bare).unwrap();
+    assert_eq!(fixture.list(), unset_status);
+    assert_eq!(success(set().output().unwrap()), "Set\n");
+    let reapplied = bare.replace(
+        "id=PINNED&amp;timeout=10</listenAddress>",
+        "id=PINNED&amp;timeout=10&amp;token=synthetic-rotated</listenAddress>",
+    );
+    assert_private_file(&path, reapplied.as_bytes());
+    fs::write(&path, &bare).unwrap();
+    assert_eq!(success(fixture.clear("relay")), "Cleared\n");
+    assert_private_file(&path, original.as_bytes());
+}
+
+#[test]
+fn xml_relay_reports_redacted_errors_and_never_writes_on_failure() {
+    let fixture = Fixture::with_config(RELAY_CONFIG);
+    let path = fixture.destination();
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let check_error = |output: Output, reason: &str| {
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-private"));
+        assert_failure(output, reason);
+    };
+    let set = || fixture.command().args(["set", "relay"]).output().unwrap();
+    fixture.relay_fnox_stub(r#"printf 'synthetic-private\n'"#);
+    let relay = "<listenAddress>relay://relay.example.com:22067/?id=PINNED&amp;timeout=10&amp;token=synthetic-private</listenAddress>";
+    for (xml, reason) in [
+        (
+            "<configuration><options><listenAddress>synthetic-private</bad>".into(),
+            "invalid or unsupported XML",
+        ),
+        (
+            "<configuration/><other>synthetic-private</other>".into(),
+            "invalid or unsupported XML",
+        ),
+        (
+            "<!DOCTYPE configuration SYSTEM 'synthetic-private'><configuration/>".into(),
+            "invalid or unsupported XML",
+        ),
+        (
+            "<?xml version='1.0' encoding='UTF-16'?><configuration/>".into(),
+            "XML declaration must specify UTF-8",
+        ),
+        (
+            "<configuration><options/><options/></configuration>".into(),
+            "duplicate XML parent element",
+        ),
+        (
+            "<configuration xmlns='urn:example'><options/></configuration>".into(),
+            "namespaced XML element matches an unqualified key name",
+        ),
+        (
+            "<configuration xmlns:e='urn:example'><e:options/><options/></configuration>".into(),
+            "namespaced XML element matches an unqualified key name",
+        ),
+        (
+            format!(
+                "<configuration><options>{}</options></configuration>",
+                relay.replace("<listenAddress>", "<listenAddress xmlns='urn:example'>")
+            ),
+            "namespaced XML element matches an unqualified key name",
+        ),
+        (
+            format!("<configuration><options>{relay}{relay}</options></configuration>"),
+            "duplicate matching XML elements",
+        ),
+        (
+            format!(
+                "<configuration><options>{relay}{}</options></configuration>",
+                relay.replace("&amp;token=synthetic-private", "")
+            ),
+            "duplicate matching XML elements",
+        ),
+        (
+            format!(
+                "<configuration><options>{}</options></configuration>",
+                relay.replace("&amp;token=", "&amp;token=one&amp;%74oken=")
+            ),
+            "duplicate managed URL query parameter",
+        ),
+    ] {
+        fs::write(&path, &xml).unwrap();
+        let status = fixture.list();
+        assert!(status.contains("Blocked:") && status.contains(reason));
+        assert!(!status.contains("synthetic-private"));
+        check_error(set(), reason);
+        check_error(fixture.clear("relay"), reason);
+        assert_eq!(fs::read_to_string(&path).unwrap(), xml);
+    }
+
+    let xml = format!("<configuration><options>{relay}</options></configuration>");
+    fs::write(&path, &xml).unwrap();
+    for (body, reason) in [
+        (
+            r#"printf 'synthetic-private' >&2; printf 'synthetic-private'; exit 42"#,
+            "fnox get failed",
+        ),
+        (
+            r#"printf 'synthetic-private' >&2; printf '\n'"#,
+            "empty secret",
+        ),
+        (
+            r#"printf 'synthetic-private\377\n'"#,
+            "secret input must be valid UTF-8",
+        ),
+    ] {
+        fixture.relay_fnox_stub(body);
+        check_error(set(), reason);
+        assert_eq!(fs::read_to_string(&path).unwrap(), xml);
+    }
+}
+
+#[test]
+fn validates_xml_source_without_reading_the_destination_or_calling_fnox() {
+    let fixture = Fixture::with_config(RELAY_CONFIG);
+    assert_eq!(
+        success(fixture.command().arg("validate").output().unwrap()),
+        "Config is valid.\n"
+    );
+    for (field, invalid, reason) in [
+        (r#"format = "xml""#, r#"format = "json""#, "requires format"),
+        (r#""RELAY_TOKEN""#, r#"" ""#, "source.fnox"),
+        (
+            r#"query_param = "token""#,
+            r#"query_param = """#,
+            "source.query_param",
+        ),
+        (
+            "relay://relay.example.com",
+            "relay://user:password@relay.example.com",
+            "no credentials",
+        ),
+        (
+            "timeout=10",
+            "timeout=10&%74oken=synthetic-private",
+            "omit the managed query parameter",
+        ),
+        (
+            r#""listenAddress""#,
+            r#""invalid:element""#,
+            "unqualified ASCII element names",
+        ),
+    ] {
+        let fixture = Fixture::with_config(&RELAY_CONFIG.replace(field, invalid));
+        let output = fixture.command().arg("validate").output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!error.contains("synthetic-private") && !error.contains("user:password"));
+        assert_failure(output, reason);
+    }
+}
+
+#[test]
+fn tui_sets_a_relay_with_enter_and_no_secret_prompt() {
+    let fixture = Fixture::with_config(RELAY_CONFIG);
+    let path = fixture.destination();
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    fs::write(&path, "<configuration><options><listenAddress>relay://relay.example.com:22067/?id=PINNED&amp;timeout=10</listenAddress></options></configuration>").unwrap();
+    fixture.relay_fnox_stub(r#"printf 'synthetic-relay-token\n'; printf 'synthetic-hidden' >&2"#);
+    let mut tui = fixture.open_tui();
+    tui.read_through("○ Not set");
+    tui.read_through("fnox");
+    tui.read_through("Del clear");
+    tui.send(b"\x1b[3~");
+    tui.read_through("Remove this XML entry?");
+    tui.send(b"y");
+    tui.read_through("Cleared");
+    assert_private_file(&path, b"<configuration><options></options></configuration>");
+    tui.send(b"\r");
+    tui.read_through("✓ Set");
+    assert_private_file(&path, b"<configuration><options><listenAddress>relay://relay.example.com:22067/?id=PINNED&amp;timeout=10&amp;token=synthetic-relay-token</listenAddress></options></configuration>");
+    tui.send(b"\x1b[3~");
+    tui.read_through("Remove this XML entry?");
+    tui.send(b"y");
+    tui.read_through("Cleared");
+    assert_eq!(fixture.list(), "relay\tSyncthing private relay\tNot set\n");
+    tui.send(b"q");
+    tui.expect_successful_exit();
+    let output = String::from_utf8_lossy(&tui.output);
+    assert!(!output.contains("synthetic-"));
+    assert!(!output.contains("Paste or type a secret"));
 }
 
 #[test]

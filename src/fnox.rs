@@ -9,21 +9,42 @@ pub(crate) fn fetch(source: &str) -> Result<Vec<u8>, String> {
     } else {
         command.args(["--file", source]);
     }
-    let output = command.stderr(Stdio::null()).output().map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            format!("fnox get --file {source:?}: fnox executable not found")
-        } else {
-            format!("fnox get --file {source:?}: {error}")
-        }
-    })?;
+    read_output(command, &format!("fnox get --file {source:?}"))
+}
+
+pub(crate) fn secret(name: &str) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("fnox");
+    command
+        .env("FNOX_NON_INTERACTIVE", "1")
+        .args(["get", "--refresh", "--", name]);
+    let mut bytes = read_output(command, "fnox get")?;
+    // Scalar output has one extra LF. A stored newline is part of the secret.
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    if bytes.is_empty() {
+        return Err("fnox get: empty secret".into());
+    }
+    Ok(bytes)
+}
+
+fn read_output(mut command: Command, description: &str) -> Result<Vec<u8>, String> {
+    let output = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                format!("{description}: fnox executable not found")
+            } else {
+                format!("{description}: {error}")
+            }
+        })?;
     if !output.status.success() {
-        return Err(format!(
-            "fnox get --file {source:?} failed ({})",
-            output.status
-        ));
+        return Err(format!("{description} failed ({})", output.status));
     }
     if output.stdout.is_empty() {
-        return Err(format!("fnox get --file {source:?}: empty output"));
+        return Err(format!("{description}: empty output"));
     }
     Ok(output.stdout)
 }

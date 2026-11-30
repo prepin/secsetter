@@ -142,7 +142,7 @@ impl<'a> View<'a, '_> {
         }
 
         if let Panel::Notice(notice) = panel {
-            let can_clear = matches!(status, Some(Status::Set));
+            let can_clear = status.is_some_and(Status::can_clear);
             let can_open = entry.is_some_and(|entry| entry.url.is_some());
             render_notice(
                 frame,
@@ -252,7 +252,7 @@ fn badge(status: &Status) -> (&'static str, Color) {
         Status::Installed => ("✓ Installed", Color::Green),
         Status::NotInstalled => ("○ Not installed", Color::Yellow),
         Status::Set => ("✓ Set", Color::Green),
-        Status::NotSet => ("○ Not set", Color::Yellow),
+        Status::NotSet | Status::UrlWithoutToken => ("○ Not set", Color::Yellow),
         Status::LoginConfigured => ("✓ Login configured", Color::Green),
         Status::LoginNeeded => ("○ Login needed", Color::Yellow),
         Status::Blocked(_) => ("! Blocked", Color::Red),
@@ -292,6 +292,11 @@ fn render_details(frame: &mut Frame, area: Rect, entry: &Entry, status: &Status)
                 "Enter to install"
             },
         ),
+        Kind::SecretField {
+            destination,
+            source: Some(_),
+            ..
+        } => (Some(destination), "Enter to set the secret from fnox"),
         Kind::SecretField { destination, .. } | Kind::SecretFile { destination } => (
             Some(destination),
             if matches!(status, Status::Set) {
@@ -422,6 +427,7 @@ fn render_confirmation(
         "Install or replace" => " Install or replace? ",
         "Restore" => " Restore from fnox? ",
         "Replace" => " Replace from fnox? ",
+        "Clear" if entry.has_field_source() => " Remove this XML entry? ",
         "Clear" if matches!(entry.kind, Kind::SecretField { .. }) => " Empty this field? ",
         "Clear" => " Remove this file? ",
         _ => " Restore or replace? ",

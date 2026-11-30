@@ -76,6 +76,16 @@ destination = "~/.netrc"
 format = "netrc"
 key = ["gitlab.example.com", "password"]
 
+# Set a private relay URL in Syncthing from a named fnox secret.
+[[entries]]
+id = "syncthing-relay"
+label = "Syncthing private relay"
+kind = "secret-field"
+destination = "$XDG_CONFIG_HOME/syncthing/config.xml"
+format = "xml"
+key = ["configuration", "options", "listenAddress"]
+source = { fnox = "SYNCTHING_RELAY_TOKEN", base_url = "relay://relay.example.com:22067/?id=RELAY-DEVICE-ID", query_param = "token" }
+
 # Write a secret as an entire file.
 [[entries]]
 id = "token-file"
@@ -145,7 +155,7 @@ ready_when = [
 
 ## Fields and login checks
 
-- `secret-field` and `field-set` support `format = "toml"`, `"yaml"`, `"json"`, or `"netrc"`. For TOML, YAML, and JSON, list each key as a separate string. A dot within a key is literal. Key paths cannot traverse arrays. To set a field, the file and all parent objects must exist.
+- `secret-field` and `field-set` support `format = "toml"`, `"yaml"`, `"json"`, `"netrc"`, or `"xml"`. For TOML, YAML, and JSON, list each key as a separate string. A dot within a key is literal. Key paths cannot traverse arrays. To set a field, the file and all parent objects or elements must exist.
 - A login entry requires `commands`, even for one step: `commands = [["example", "login"]]`. Each step starts with an executable. SecSetter passes the remaining arguments literally and does not interpret shell syntax. Steps run in order and stop at the first failure or interruption.
 - If all checks pass, SecSetter shows **Login configured**. If a check fails, it shows **Login needed**. If a check cannot determine the status and none fail, the status is **Unknown**. The terminal UI shows `¯\_(ツ)_/¯` for unknown status or when `ready_when` is absent or empty (`[]`). `secsetter list` uses **Unknown** for an unknown status and omits the status column when there are no checks.
 - A `file-exists` check accepts an empty regular file. A `field-set` check requires a non-empty string.
@@ -170,6 +180,18 @@ A bare `password` keyword has no value. A client can read the next keyword as it
 Paste one unquoted token. For CLI use, pass the token on standard input without a trailing newline. SecSetter rejects whitespace, double quotes, backslashes, control characters, a leading `#`, and reserved `.netrc` keywords in new passwords.
 
 `clear` removes the password field and keeps the machine and its login. A `field-set` check can use the same selector. It checks for a non-empty password in that machine entry and ignores `default` credentials. SecSetter preserves other machines and full-line comments. It blocks ambiguous entries and files that contain inline comments or `macdef` macros.
+
+### XML text fields and relay URLs
+
+Use `format = "xml"` and list the root first in `key`, followed by the child names. Use unqualified ASCII names and UTF-8 XML without a `DOCTYPE`. SecSetter rejects namespaced elements with the same name at a step of the key. The destination and parent elements must exist. A manual field or a `field-set` check selects a single text element. `clear` empties the text of a manual field.
+
+For repeated URL elements, use the `source` table in the Syncthing example. Set `fnox` to the name of a text secret in your age-backed fnox configuration. Use a normal scalar secret without `as_file`. Set `base_url` to the exact non-secret URL, including its other query parameters. Exclude the parameter named by `query_param`.
+
+Run `secsetter -c ./draft.toml set syncthing-relay` or press Enter on the entry in the terminal UI. SecSetter resolves the token without reading standard input. Run the same action after a rotation in fnox.
+
+SecSetter matches the full URL text after removal of the managed query parameter. It adds a new element if there is no match. It preserves `default`, other listeners, and XML outside the selected element. Duplicate matches, duplicate parent elements, and repeated managed parameters in a matching URL block the action.
+
+`list` reports **Set** only when the matching element has a non-empty token. `clear` removes the matching element, even without a token. Neither action reads the secret from fnox.
 
 ### Command checks
 
