@@ -67,7 +67,7 @@ impl<'a> View<'a, '_> {
             | Kind::FnoxFile { destination, .. }
             | Kind::SecretFile { destination }
             | Kind::SecretField { destination, .. } => Some(destination.as_path()),
-            Kind::Login { .. } => None,
+            Kind::Login(_) | Kind::Setup(_) => None,
         });
         let popup = (!matches!(panel, Panel::Notice(_))).then(|| {
             let scaled_width = (u32::from(area.width) * 62 / 100) as u16;
@@ -196,10 +196,13 @@ impl<'a> View<'a, '_> {
             frame.render_widget("No entries for this platform".dim(), area);
             return;
         }
-        let has_login_status = self.rows.iter().filter_map(Row::entry).any(
-            |entry| matches!(&entry.kind, Kind::Login { ready_when, .. } if !ready_when.is_empty()),
-        );
-        let status_width = if has_login_status {
+        let has_step_status = self.rows.iter().filter_map(Row::entry).any(|entry| {
+            entry
+                .kind
+                .steps()
+                .is_some_and(|(_, steps)| !steps.ready_when.is_empty())
+        });
+        let status_width = if has_step_status {
             LOGIN_STATUS_WIDTH
         } else {
             STATUS_WIDTH
@@ -225,8 +228,8 @@ impl<'a> View<'a, '_> {
                         .filter(|_| selected)
                         .or_else(|| self.readiness.status(entry))
                     {
-                        Some(status) => badge(status),
-                        None => badge(&self.app.status(entry)),
+                        Some(status) => badge(entry, status),
+                        None => badge(entry, &self.app.status(entry)),
                     };
                     entry_line(entry, badge, label_width, selected)
                 }
@@ -247,14 +250,18 @@ fn pane(frame: &mut Frame, area: Rect, title: &'static str) -> Rect {
     inner
 }
 
-fn badge(status: &Status) -> (&'static str, Color) {
+fn badge(entry: &Entry, status: &Status) -> (&'static str, Color) {
     match status {
         Status::Installed => ("✓ Installed", Color::Green),
         Status::NotInstalled => ("○ Not installed", Color::Yellow),
         Status::Set => ("✓ Set", Color::Green),
         Status::NotSet | Status::UrlWithoutToken => ("○ Not set", Color::Yellow),
-        Status::LoginConfigured => ("✓ Login configured", Color::Green),
-        Status::LoginNeeded => ("○ Login needed", Color::Yellow),
+        Status::Ready if matches!(entry.kind, Kind::Setup(_)) => ("✓ Configured", Color::Green),
+        Status::NotReady if matches!(entry.kind, Kind::Setup(_)) => {
+            ("○ Not configured", Color::Yellow)
+        }
+        Status::Ready => ("✓ Login configured", Color::Green),
+        Status::NotReady => ("○ Login needed", Color::Yellow),
         Status::Blocked(_) => ("! Blocked", Color::Red),
         Status::Unknown(_) | Status::CheckError(_) => (SHRUG, Color::Yellow),
         Status::Checking => ("… Checking", Color::Yellow),
@@ -282,7 +289,7 @@ fn entry_line(
 }
 
 fn render_details(frame: &mut Frame, area: Rect, entry: &Entry, status: &Status) {
-    let (badge, color) = badge(status);
+    let (badge, color) = badge(entry, status);
     let (destination, action) = match &entry.kind {
         Kind::Template { destination, .. } => (
             Some(destination),
@@ -306,7 +313,8 @@ fn render_details(frame: &mut Frame, area: Rect, entry: &Entry, status: &Status)
             },
         ),
         Kind::FnoxFile { destination, .. } => (Some(destination), "Enter to restore from fnox"),
-        Kind::Login { .. } => (None, "Enter to run login steps"),
+        Kind::Setup(_) => (None, "Enter to configure"),
+        Kind::Login(_) => (None, "Enter to run login steps"),
     };
     let error = match status {
         Status::Blocked(error) | Status::Unknown(error) => Some(error.to_string()),
@@ -315,9 +323,7 @@ fn render_details(frame: &mut Frame, area: Rect, entry: &Entry, status: &Status)
     };
     let action = match status {
         Status::Blocked(_) => "See the reason below",
-        Status::Unknown(_)
-            if !matches!(entry.kind, Kind::Login { .. }) && entry.ownership().is_none() =>
-        {
+        Status::Unknown(_) if entry.kind.steps().is_none() && entry.ownership().is_none() => {
             "See the reason below"
         }
         _ => action,

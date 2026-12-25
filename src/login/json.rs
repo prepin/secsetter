@@ -16,7 +16,8 @@ pub(crate) struct JsonCheck {
 enum OnMiss {
     #[default]
     Unknown,
-    LoginNeeded,
+    #[serde(alias = "login-needed")]
+    NotConfigured,
 }
 
 impl JsonCheck {
@@ -29,7 +30,7 @@ impl JsonCheck {
             serde_json::from_slice(output).map_err(|_| io::Error::other("invalid JSON output"))?;
         match matches_pattern(&self.matches, &value) {
             Some(true) => Ok(true),
-            Some(false) if matches!(self.on_miss, OnMiss::LoginNeeded) => Ok(false),
+            Some(false) if matches!(self.on_miss, OnMiss::NotConfigured) => Ok(false),
             Some(false) => Err(io::Error::other("JSON pattern did not match")),
             None => Err(io::Error::other("unexpected JSON output shape")),
         }

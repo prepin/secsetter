@@ -82,13 +82,19 @@ fn run() -> Result<ExitCode, String> {
                 let id = entry.id.escape_debug();
                 let label = entry.label.escape_debug();
                 let status = match entry.command_readiness() {
-                    Some(checks) => app::login_status(checks, interrupted),
+                    Some(checks) => app::readiness_status(checks, interrupted),
                     None => app.status(entry),
                 };
                 if interrupted() {
                     return Ok(ExitCode::from(130));
                 }
                 match status {
+                    Status::Ready if matches!(entry.kind, crate::config::Kind::Login(_)) => {
+                        println!("{id}\t{label}\tLogin configured")
+                    }
+                    Status::NotReady if matches!(entry.kind, crate::config::Kind::Login(_)) => {
+                        println!("{id}\t{label}\tLogin needed")
+                    }
                     Status::Untracked => println!("{id}\t{label}"),
                     status => println!("{id}\t{label}\t{status}"),
                 }
@@ -109,17 +115,18 @@ fn run() -> Result<ExitCode, String> {
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
             println!("{}", load()?.perform(id, Action::Clear)?);
         }
-        [command, id] if command == "login" => {
+        [command, id] if command == "login" || command == "setup" => {
+            let verb = command.to_str().expect("matched ASCII verb");
             let id = id.to_str().ok_or("entry ID must be UTF-8")?;
             let app = load()?;
-            let entry = app.login_entry(id)?;
+            let entry = app.command_entry(id, verb)?;
             let result = {
                 let interrupt = login::InterruptGuard::new()
-                    .map_err(|error| format!("login {id:?}: {error}"))?;
-                app.run_login(entry, &interrupt)
+                    .map_err(|error| format!("{verb} {id:?}: {error}"))?;
+                app.run_steps(entry, &interrupt)
             };
             if let Err(failure) = result {
-                eprintln!("secsetter: login {id:?}: {failure}");
+                eprintln!("secsetter: {verb} {id:?}: {failure}");
                 return Ok(failure.exit_code());
             }
         }

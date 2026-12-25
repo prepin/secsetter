@@ -19,6 +19,66 @@ kind = "login"
 commands = [["sh", "-c", "printf '%s\\n' \"$1\"; exit 43", "demo", "$HOME; exit 0"]]
 "#;
 
+const SETUP: &str = r#"
+[[entries]]
+id = "folder"
+label = "Create folder"
+kind = "setup"
+commands = [["sh", "-c", 'mkdir -p "$XDG_CONFIG_HOME/folder"']]
+ready_when = [{ kind = "command", command = ["sh", "-c", 'if test -d "$XDG_CONFIG_HOME/folder"; then echo true; else echo false; fi'], json = { matches = true, on_miss = "not-configured" } }]
+"#;
+
+#[test]
+fn tui_setup_rechecks_after_success_even_if_still_not_ready() {
+    let config = ConfigDir::new(&SETUP.replace("mkdir -p", "true"));
+    let mut pty = Terminal::launch(config.command());
+    pty.expect("Setup");
+    pty.expect("configure");
+    pty.expect("Not co");
+    pty.send(b"\r");
+    pty.expect("completed");
+    pty.expect("Not co");
+    pty.quit();
+    let list = config.command().arg("list").output().unwrap();
+    assert_eq!(list.stdout, b"folder\tCreate folder\tNot configured\n");
+}
+
+#[test]
+fn setup_reports_its_own_step_failures() {
+    let config = ConfigDir::new(&LOGIN.replace("kind = \"login\"", "kind = \"setup\""));
+    let output = config.command().args(["setup", "demo"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(43));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Setup failed at step 1"));
+}
+
+#[test]
+fn setup_checks_readiness_and_rejects_mismatched_verbs() {
+    let config = ConfigDir::new(&format!("{SETUP}\n{LOGIN}"));
+    let list = || {
+        let output = config.command().arg("list").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    for args in [["login", "folder"], ["setup", "demo"]] {
+        let output = config.command().args(args).output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("does not match"),
+            "{output:?}"
+        );
+    }
+    assert!(list().starts_with("folder\tCreate folder\tNot configured\n"));
+    assert!(
+        config
+            .command()
+            .args(["setup", "folder"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(config.0.path().join("folder").is_dir());
+    assert!(list().starts_with("folder\tCreate folder\tConfigured\n"));
+}
+
 const TEMPLATE: &str = r#"
 [[entries]]
 id = "example-template"

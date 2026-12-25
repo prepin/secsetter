@@ -73,6 +73,7 @@ Each `[[entries]]` table needs a unique, non-empty `id`, a `label`, and a `kind`
 | `secret-field` | `destination`, `format`, `key` | Set a string field in TOML, YAML, JSON, or XML, or a password in `.netrc`. |
 | `secret-file` | `destination` | Write a whole file from secret input. |
 | `fnox-file` | `source`, `destination` | Restore a whole file from fnox. The `source` is a literal fnox key. The restore requires `fnox` on `PATH`. |
+| `setup` | `commands` | Run configuration steps that do not sign you in. |
 | `login` | `commands` | Run login steps in the current terminal. Add `ready_when` to show a login status. |
 
 | Optional field | Applies to | Meaning |
@@ -81,9 +82,9 @@ Each `[[entries]]` table needs a unique, non-empty `id`, a `label`, and a `kind`
 | `platforms` | All entries | Use `["linux"]`, `["macos"]`, or both. Omit it to include the entry on both platforms. |
 | `url` | `secret-file`, `secret-field` | Link to a token page. Use an absolute HTTP or HTTPS URL without embedded credentials. Keep token values out of the URL. |
 | `source` | XML `secret-field` | Get a named fnox secret and put it in one query parameter of a pinned URL. |
-| `stdin` | `login` with one command | Read a fnox secret and send it to the command on standard input. |
+| `stdin` | `login` or `setup` with one command | Read a fnox secret and send it to the command on standard input. |
 | `privileged`, `owner`, `group` | File entries | If a file operation needs elevation, set `privileged = true`. Supply the Unix user and group names in `owner` and `group`. |
-| `ready_when` | `login` | Run the optional readiness checks described below. |
+| `ready_when` | `login` or `setup` | Run the optional readiness checks described below. |
 
 Use an absolute path or start with `~/` or `$XDG_CONFIG_HOME/` for a `destination` or a file check's `path`. The `-c` option does not change how these prefixes expand. A `secret-field` or `field-set` check supports `format = "toml"`, `"yaml"`, `"json"`, `"netrc"`, or `"xml"`. For TOML, YAML, and JSON, write `key` as an array such as `["credentials", "token"]`. A dot inside a key is literal. Key paths cannot traverse arrays. For a `secret-field` write, the file and all parent objects or elements must exist.
 
@@ -164,9 +165,24 @@ SecSetter adds or replaces the selected machine's password. Clearing the secret 
 
 ### Sections
 
-Use the same `section = "Git Creds"` on a template, a token, and a login to show them together. Names are case-sensitive. Custom sections appear first and sort alphabetically without regard to case. The default sections follow in order: **Templates**, **Secrets** (fields), **Files** (whole-file secrets), **Logins**, and **Fnox**.
+Use the same `section = "Git Creds"` on a template, a token, and a login to show them together. Names are case-sensitive. Custom sections appear first and sort alphabetically without regard to case. The default sections follow in order: **Templates**, **Secrets** (fields), **Files** (whole-file secrets), **Logins**, **Setup**, and **Fnox**.
 
 The terminal UI hides empty sections and keeps config order within each section. Status icons share one column. `secsetter list` keeps the original config order and has no section column.
+
+### Setup without sign-in
+
+Use `kind = "setup"` for configuration tasks. Run `secsetter setup workspace` or press Enter in the terminal UI:
+
+```toml
+[[entries]]
+id = "workspace"
+label = "Create workspace"
+kind = "setup"
+commands = [["sh", "-c", 'mkdir -p "$HOME/Workspace"']]
+ready_when = [{ kind = "command", command = ["sh", "-c", 'test -d "$HOME/Workspace"'] }]
+```
+
+Setup shares `commands`, `stdin` and `ready_when` with login. Its statuses are **Configured** and **Not configured**. The UI rechecks readiness after the steps finish; a successful command alone does not imply readiness. For a compatible JSON nonmatch, use `on_miss = "not-configured"` (alias of `"login-needed"`). The entry kind determines the wording. Use `test -d` for directories; `file-exists` checks regular files only.
 
 ### Login readiness
 
@@ -233,10 +249,11 @@ secsetter -c ./secsetter.toml list
 secsetter -c ./secsetter.toml set example-token < ./token.txt
 secsetter --help
 secsetter login --help
+secsetter setup --help
 secsetter skill
 ```
 
-Use `install <id>` for templates, `restore <id>` for fnox files, and `login <id>` for login actions. If the destination already exists, `install` and `restore` require `--replace`. `clear <id>` empties a secret field or removes the local secret file without a confirmation prompt.
+Use `install <id>` for templates, `restore <id>` for fnox files, `login <id>` for login actions, and `setup <id>` for setup actions. If the destination already exists, `install` and `restore` require `--replace`. `clear <id>` empties a secret field or removes the local secret file without a confirmation prompt.
 
 `secsetter skill` prints the [config-writing guide](skills/secsetter/SKILL.md) with copyable examples for every entry kind. Help and the guide work without a config.
 

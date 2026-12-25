@@ -14,7 +14,11 @@ use std::{env, io, mem, ptr};
 use rustix::fs::{self, OFlags};
 use serde::Deserialize;
 
-use crate::{config::Config, fnox, secret_field::Source};
+use crate::{
+    config::{Config, Purpose},
+    fnox,
+    secret_field::Source,
+};
 
 pub(crate) use json::JsonCheck;
 
@@ -98,6 +102,7 @@ impl Drop for InterruptGuard {
 }
 
 pub(crate) struct Failure {
+    purpose: Purpose,
     step: usize,
     total: usize,
     result: io::Result<ExitStatus>,
@@ -112,18 +117,21 @@ impl Failure {
 
     pub fn terminal_summary(&self) -> String {
         let Self {
+            purpose,
             step,
             total,
             result,
         } = self;
+        let title = purpose.title();
+        let verb = purpose.verb();
         match result {
-            Err(error) => format!("Could not run login step {step} of {total}: {error}"),
-            Ok(_) if self.interrupted() => format!("Login interrupted at step {step} of {total}"),
+            Err(error) => format!("Could not run {verb} step {step} of {total}: {error}"),
+            Ok(_) if self.interrupted() => format!("{title} interrupted at step {step} of {total}"),
             Ok(status) => match status.code() {
                 Some(code) => {
-                    format!("Login failed at step {step} of {total} (exit code {code}).")
+                    format!("{title} failed at step {step} of {total} (exit code {code}).")
                 }
-                None => format!("Login failed at step {step} of {total}: {status}"),
+                None => format!("{title} failed at step {step} of {total}: {status}"),
             },
         }
     }
@@ -147,22 +155,26 @@ impl Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let step = self.step;
+        let title = self.purpose.title();
+        let verb = self.purpose.verb();
         match &self.result {
-            Err(error) => write!(f, "Could not run login: step {step}: {error}"),
-            Ok(_) if self.interrupted() => write!(f, "Login interrupted at step {step}"),
-            Ok(status) => write!(f, "Login failed at step {step}: {status}"),
+            Err(error) => write!(f, "Could not run {verb}: step {step}: {error}"),
+            Ok(_) if self.interrupted() => write!(f, "{title} interrupted at step {step}"),
+            Ok(status) => write!(f, "{title} failed at step {step}: {status}"),
         }
     }
 }
 
 pub(crate) fn run(
     config: &Config,
+    purpose: Purpose,
     commands: &[Vec<String>],
     stdin: Option<&StdinSource>,
     interrupt: &InterruptGuard,
 ) -> Result<(), Failure> {
     for (index, command) in commands.iter().enumerate() {
         let failure = |result| Failure {
+            purpose,
             step: index + 1,
             total: commands.len(),
             result,

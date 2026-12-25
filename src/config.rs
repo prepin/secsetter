@@ -60,12 +60,47 @@ pub(crate) enum Kind {
         source: String,
         destination: PathBuf,
     },
-    Login {
-        commands: Vec<Vec<String>>,
-        stdin: Option<StdinSource>,
-        #[serde(default)]
-        ready_when: Vec<LoginCheck>,
-    },
+    Login(Steps),
+    Setup(Steps),
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Steps {
+    pub commands: Vec<Vec<String>>,
+    pub stdin: Option<StdinSource>,
+    #[serde(default)]
+    pub ready_when: Vec<LoginCheck>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Login,
+    Setup,
+}
+
+impl Purpose {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Setup => "setup",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Login => "Login",
+            Self::Setup => "Setup",
+        }
+    }
+}
+
+impl Kind {
+    pub fn steps(&self) -> Option<(Purpose, &Steps)> {
+        match self {
+            Self::Login(steps) => Some((Purpose::Login, steps)),
+            Self::Setup(steps) => Some((Purpose::Setup, steps)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -120,8 +155,8 @@ impl Entry {
     }
 
     pub fn command_readiness(&self) -> Option<&[LoginCheck]> {
-        match &self.kind {
-            Kind::Login { ready_when, .. }
+        match self.kind.steps() {
+            Some((_, Steps { ready_when, .. }))
                 if ready_when
                     .iter()
                     .any(|check| matches!(check, LoginCheck::Command { .. })) =>
@@ -234,6 +269,7 @@ impl Config {
             {
                 format.validate(key, source.as_ref()).map_err(invalid)?;
             }
+            let purpose = entry.kind.steps().map(|(purpose, _)| purpose);
             let destination = match &mut entry.kind {
                 Kind::Template {
                     source,
@@ -260,20 +296,24 @@ impl Config {
                     }
                     destination
                 }
-                Kind::Login {
-                    commands,
-                    stdin,
-                    ready_when,
-                } => {
+                Kind::Login(steps) | Kind::Setup(steps) => {
+                    let Steps {
+                        commands,
+                        stdin,
+                        ready_when,
+                    } = steps;
+                    let verb = purpose.expect("command entry").verb();
                     if entry.privileged {
-                        return Err(invalid("login entries cannot be privileged"));
+                        return Err(invalid(&format!("{verb} entries cannot be privileged")));
                     }
                     if commands.is_empty() {
                         return Err(invalid("commands must contain at least one step"));
                     }
                     if let Some(stdin) = stdin {
                         if commands.len() != 1 {
-                            return Err(invalid("stdin requires exactly one login command"));
+                            return Err(invalid(&format!(
+                                "stdin requires exactly one {verb} command"
+                            )));
                         }
                         stdin.validate().map_err(invalid)?;
                     }

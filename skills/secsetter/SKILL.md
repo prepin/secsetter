@@ -1,6 +1,6 @@
 ---
 name: secsetter
-description: Write or edit a SecSetter TOML config for templates, secrets, fnox files, or login actions. Group entries, add token page links, and validate the config.
+description: Write or edit a SecSetter TOML config for templates, secrets, fnox files, login actions, or setup actions. Group entries, add token page links, and validate the config.
 ---
 
 # Write a SecSetter config
@@ -18,7 +18,7 @@ Validation reads only the config and checks entries for all platforms. It does n
 - Use an absolute path, `~/`, or `$XDG_CONFIG_HOME/` for destinations and readiness check paths. The `-c` option does not change how these prefixes expand.
 - A template `source` is relative to `templates/` beside the selected config. A fnox `source` is the literal key that fnox uses for the stored file.
 - Omit `platforms` for an entry that applies everywhere. Use `platforms = ["linux"]` or `platforms = ["macos"]` for a platform-specific entry. Use distinct IDs for separate entries.
-- For a file entry that needs elevation, set `privileged = true` and specify `owner` and `group`. Use user and group names that exist on the target platform. Login actions run as the current user.
+- For a file entry that needs elevation, set `privileged = true` and specify `owner` and `group`. Use user and group names that exist on the target platform. Login and setup actions run as the current user.
 
 ## Fnox store
 
@@ -43,6 +43,7 @@ Custom sections appear first, in alphabetical order without regard to case. Entr
 | Secrets | `secret-field` |
 | Files | `secret-file` |
 | Logins | `login` |
+| Setup | `setup` |
 | Fnox | `fnox-file` |
 
 The terminal UI omits empty sections. Entries within each section keep their config order. `secsetter list` keeps the original order and has no section column.
@@ -118,6 +119,14 @@ privileged = true
 owner = "root"
 group = "root"
 
+# Configure without signing in: secsetter setup workspace
+[[entries]]
+id = "workspace"
+label = "Create workspace"
+kind = "setup"
+commands = [["sh", "-c", 'mkdir -p "$HOME/Workspace"']]
+ready_when = [{ kind = "command", command = ["sh", "-c", 'test -d "$HOME/Workspace"'] }]
+
 # Run the login steps in order in the user's terminal.
 [[entries]]
 id = "example-login"
@@ -164,7 +173,9 @@ ready_when = [
 ]
 ```
 
-## Fields and login checks
+## Fields and readiness checks
+
+Use `setup` for configuration without sign-in. It shares the login fields and checks below, but reports **Configured** or **Not configured**. For a compatible JSON nonmatch use `on_miss = "not-configured"` (alias of `"login-needed"`). Run `secsetter setup <id>` rather than `secsetter login <id>`.
 
 - `secret-field` and `field-set` support `format = "toml"`, `"yaml"`, `"json"`, `"netrc"`, or `"xml"`. For TOML, YAML, and JSON, list each key as a separate string. A dot within a key is literal. Key paths cannot traverse arrays. To set a field, the file and all parent objects or elements must exist.
 - A login entry requires `commands`, even for one step: `commands = [["example", "login"]]`. Each step starts with an executable. SecSetter passes the remaining arguments literally and does not interpret shell syntax. Steps run in order and stop at the first failure or interruption.
@@ -174,7 +185,7 @@ ready_when = [
 
 ### Login input from fnox
 
-Set `stdin = { fnox = "KEY" }` on a login entry with exactly one command.
+Set `stdin = { fnox = "KEY" }` on a login or setup entry with exactly one command.
 To pass a URL with a secret query parameter, also set `base_url` and `query_param`.
 Use the same URL fields as for an XML secret source.
 The command reads the value from a pipe, with no added newline.

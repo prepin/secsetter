@@ -45,6 +45,7 @@ fn help_is_available_without_a_config() {
         ("clear", "clear <id>"),
         ("restore", "restore <id> [--replace]"),
         ("login", "login <id>"),
+        ("setup", "setup <id>"),
         ("skill", "skill"),
     ] {
         assert!(global.contains(syntax));

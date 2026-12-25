@@ -5,7 +5,7 @@ pub(crate) const SKILL: &str = include_str!("../skills/secsetter/SKILL.md");
 
 pub(crate) fn print() {
     println!(
-        "SecSetter installs templates, sets secrets, restores fnox files, and runs login actions.
+        "SecSetter installs templates, sets secrets, restores fnox files, and runs login and setup actions.
 
 {}
 
@@ -27,6 +27,7 @@ Commands:
   clear <id>               Clear a secret field or remove a local secret file.
   restore <id> [--replace]  Restore a file from fnox.
   login <id>               Run the configured login steps in the current terminal.
+  setup <id>               Run configuration steps in the current terminal.
   skill                    Print the Markdown guide to writing a config.
 
 Default config: $XDG_CONFIG_HOME/secsetter/config.toml, or
@@ -36,7 +37,7 @@ Config options:
   section     Group entries of any kind in the terminal UI: section = \"VPN\".
               Custom sections sort alphabetically, ignoring case.
               Entries without section go under Templates, Secrets (fields),
-              Files (whole-file secrets), Logins, or Fnox, in that order.
+              Files (whole-file secrets), Logins, Setup, or Fnox, in that order.
   url         Link a secret-file or secret-field entry to its token page.
               Use an absolute HTTP(S) URL without credentials. Press o in the
               list, or press Ctrl+O or click Open token page in the popup.
@@ -50,9 +51,9 @@ Config options:
               active SecSetter config file.
               Order: CLI override, fnox_config_dir, adjacent fnox/config.toml,
               then normal fnox lookup. A scoped store skips project lookup.
-  commands    Set the ordered steps of a login entry as arrays of literal arguments.
-  stdin       Give one login command a fnox secret or a URL with a secret query parameter.
-  ready_when  Set optional login checks: file-exists, field-set, and command.
+  commands    Set the ordered steps of a login or setup entry as arrays of literal arguments.
+  stdin       Give one login or setup command a fnox secret or a URL with a secret query parameter.
+  ready_when  Set optional readiness checks: file-exists, field-set, and command.
               Add json.matches to a command check to match JSON output.
               list and the terminal UI run command checks from the config.
 
@@ -78,7 +79,7 @@ For config examples, run 'secsetter skill'.",
             "list",
             "Print tab-separated entry IDs, labels, and statuses for this platform.
 Entries keep their config order regardless of section.
-Login actions without readiness checks omit the status column.
+Login and setup actions without readiness checks omit the status column.
 Use a trusted config: list runs configured ready_when command checks.",
         ),
         Some("install") => (
@@ -106,6 +107,14 @@ There is no confirmation prompt. The stored fnox copy remains available.",
             "restore <id> [--replace]",
             "Restore the fnox file identified by <id>.
   --replace  Allow replacement of an existing destination.",
+        ),
+        Some("setup") => (
+            "setup <id>",
+            "Run the setup steps identified by <id> in the current terminal.
+Use kind = \"setup\" for configuration without sign-in. The commands, stdin and
+ready_when fields work as for login. Checks report Configured or Not configured.
+Use on_miss = \"not-configured\" for a valid JSON nonmatch. A successful command
+alone does not establish readiness. For examples, run 'secsetter skill'.",
         ),
         Some("login") => (
             "login <id>",

@@ -23,8 +23,8 @@ pub(crate) enum Status {
     Set,
     NotSet,
     UrlWithoutToken,
-    LoginConfigured,
-    LoginNeeded,
+    Ready,
+    NotReady,
     Blocked(PathError),
     Unknown(PathError),
     CheckError(String),
@@ -45,8 +45,8 @@ impl fmt::Display for Status {
             Self::NotInstalled => f.write_str("Not installed"),
             Self::Set => f.write_str("Set"),
             Self::NotSet | Self::UrlWithoutToken => f.write_str("Not set"),
-            Self::LoginConfigured => f.write_str("Login configured"),
-            Self::LoginNeeded => f.write_str("Login needed"),
+            Self::Ready => f.write_str("Configured"),
+            Self::NotReady => f.write_str("Not configured"),
             Self::Blocked(error) => write!(f, "Blocked: {error}"),
             Self::Unknown(error) => write!(f, "Unknown: {error}"),
             Self::CheckError(error) => write!(f, "Unknown: {error}"),
@@ -94,10 +94,10 @@ impl App {
                     Err(error) => Status::Unknown(error),
                 };
             }
-            Kind::Login { ready_when, .. } if entry.command_readiness().is_none() => {
-                return login_status(ready_when, || false);
+            Kind::Login(steps) | Kind::Setup(steps) if entry.command_readiness().is_none() => {
+                return readiness_status(&steps.ready_when, || false);
             }
-            Kind::Login { .. } => return Status::Checking,
+            Kind::Login(_) | Kind::Setup(_) => return Status::Checking,
         };
         match Location::destination(destination, false).and_then(|file| file.regular_file()) {
             Ok(_) if template => Status::Installed,
@@ -122,26 +122,30 @@ impl App {
         Ok(entry)
     }
 
-    pub fn login_entry(&self, id: &str) -> Result<&Entry, String> {
+    pub fn command_entry(&self, id: &str, verb: &str) -> Result<&Entry, String> {
         let entry = self.entry(id)?;
-        match entry.kind {
-            Kind::Login { .. } => Ok(entry),
-            _ => Err(format!("login does not match entry {id:?}")),
+        match entry.kind.steps() {
+            Some((purpose, _)) if purpose.verb() == verb => Ok(entry),
+            _ => Err(format!("{verb} does not match entry {id:?}")),
         }
     }
 
-    pub fn run_login(
+    pub fn run_steps(
         &self,
         entry: &Entry,
         interrupt: &login::InterruptGuard,
     ) -> Result<(), login::Failure> {
-        let Kind::Login {
-            commands, stdin, ..
-        } = &entry.kind
-        else {
-            unreachable!("only login entries can run commands");
-        };
-        login::run(&self.config, commands, stdin.as_ref(), interrupt)
+        let (purpose, steps) = entry
+            .kind
+            .steps()
+            .expect("only command entries can run steps");
+        login::run(
+            &self.config,
+            purpose,
+            &steps.commands,
+            steps.stdin.as_ref(),
+            interrupt,
+        )
     }
 
     pub fn perform(&self, id: &str, action: Action<'_>) -> Result<&'static str, String> {
@@ -241,7 +245,7 @@ impl App {
     }
 }
 
-pub(crate) fn login_status(checks: &[LoginCheck], cancelled: impl Fn() -> bool) -> Status {
+pub(crate) fn readiness_status(checks: &[LoginCheck], cancelled: impl Fn() -> bool) -> Status {
     if checks.is_empty() {
         return Status::Untracked;
     }
@@ -271,13 +275,13 @@ pub(crate) fn login_status(checks: &[LoginCheck], cancelled: impl Fn() -> bool) 
         };
         match result {
             Ok(true) => {}
-            Ok(false) => return Status::LoginNeeded,
+            Ok(false) => return Status::NotReady,
             Err(status) => {
                 unknown.get_or_insert(status);
             }
         }
     }
-    unknown.unwrap_or(Status::LoginConfigured)
+    unknown.unwrap_or(Status::Ready)
 }
 
 fn read_secret(input: &mut dyn Read) -> Result<Vec<u8>, String> {

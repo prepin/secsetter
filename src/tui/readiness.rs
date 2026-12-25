@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 
-use crate::app::{App, Status, login_status};
+use crate::app::{App, Status, readiness_status};
 use crate::config::{Entry, LoginCheck};
 
 #[derive(Default)]
@@ -59,7 +59,7 @@ impl<'a> Readiness<'a> {
                         if !cancelled() {
                             let _ = request
                                 .result
-                                .send(login_status(&request.checks, cancelled));
+                                .send(readiness_status(&request.checks, cancelled));
                         }
                     }
                 })?;

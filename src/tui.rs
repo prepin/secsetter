@@ -52,6 +52,7 @@ fn grouped_rows(app: &App) -> Vec<Row<'_>> {
     let mut templates = Vec::new();
     let mut secrets = Vec::new();
     let mut files = Vec::new();
+    let mut setups = Vec::new();
     let mut logins = Vec::new();
     let mut fnox = Vec::new();
     for entry in app.entries() {
@@ -66,7 +67,8 @@ fn grouped_rows(app: &App) -> Vec<Row<'_>> {
                 Kind::Template { .. } => templates.push(entry),
                 Kind::SecretField { .. } => secrets.push(entry),
                 Kind::SecretFile { .. } => files.push(entry),
-                Kind::Login { .. } => logins.push(entry),
+                Kind::Login(_) => logins.push(entry),
+                Kind::Setup(_) => setups.push(entry),
                 Kind::FnoxFile { .. } => fnox.push(entry),
             }
         }
@@ -77,6 +79,7 @@ fn grouped_rows(app: &App) -> Vec<Row<'_>> {
         ("Secrets", secrets),
         ("Files", files),
         ("Logins", logins),
+        ("Setup", setups),
         ("Fnox", fnox),
     ]);
     let mut rows = Vec::new();
@@ -250,9 +253,9 @@ pub(crate) fn run(app: &App) -> io::Result<()> {
                                 None => "Set canceled".into(),
                             };
                         }
-                        Kind::Login { .. } => {
+                        Kind::Login(_) | Kind::Setup(_) => {
                             let result = screen.with_terminal(
-                                |interrupt| app.run_login(entry, interrupt),
+                                |interrupt| app.run_steps(entry, interrupt),
                                 |result| {
                                     result
                                         .as_ref()
@@ -263,7 +266,10 @@ pub(crate) fn run(app: &App) -> io::Result<()> {
                             )?;
                             notice = result.map_or_else(
                                 |failure| failure.terminal_summary(),
-                                |_| "Login completed".into(),
+                                |_| match entry.kind {
+                                    Kind::Setup(_) => "Setup completed".into(),
+                                    _ => "Login completed".into(),
+                                },
                             );
                             readiness.refresh(entry)?;
                         }
